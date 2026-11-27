@@ -46,19 +46,21 @@ export default function App() {
   const [session, setSession] = useState(null);
   const [userEmail, setUserEmail] = useState('');
 
-  // Real user inputs (start at 0 / neutral — no fake demo defaults)
+  // Real user inputs (no fake demo defaults)
   const [transportMode, setTransportMode] = useState('walk_cycle');
   const [distanceKm, setDistanceKm] = useState(0);
   const [electricityKwh, setElectricityKwh] = useState(0);
   const [dietType, setDietType] = useState('vegetarian');
   const [wasteKg, setWasteKg] = useState(0);
 
-  // Real Supabase cloud logs
+  // Real Supabase cloud logs & AI state
   const [logs, setLogs] = useState([]);
   const [loadingLogs, setLoadingLogs] = useState(true);
   const [saving, setSaving] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
   const [checkedActions, setCheckedActions] = useState({});
+  const [aiTips, setAiTips] = useState([]);
+  const [loadingAi, setLoadingAi] = useState(false);
 
   const stats = calculateDailyFootprint({
     transportMode,
@@ -74,11 +76,11 @@ export default function App() {
       ? Math.round((stats.topDriver.value / stats.totalDaily) * 100)
       : 0;
 
-  const recommendations = getRecommendations(stats.topDriver.name);
+  const recommendations =
+    aiTips.length > 0 ? aiTips : getRecommendations(stats.topDriver.name);
 
-  // Calculate simulated savings from checked real recommendations
   const simulatedSavings = recommendations.reduce((sum, rec) => {
-    return checkedActions[rec.title] ? sum + rec.saveKg : sum;
+    return checkedActions[rec.title] ? sum + Number(rec.saveKg || 0) : sum;
   }, 0);
 
   const optimizedMonthly = Math.max(
@@ -132,6 +134,36 @@ export default function App() {
     setLoadingLogs(false);
   }
 
+  async function fetchAiRecommendations() {
+    setLoadingAi(true);
+    setStatusMsg('');
+    try {
+      const res = await fetch('/api/eco-coach', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          transportMode,
+          distanceKm: Number(distanceKm),
+          electricityKwh: Number(electricityKwh),
+          dietType,
+          wasteKg: Number(wasteKg),
+          totalDaily: stats.totalDaily,
+          topDriver: stats.topDriver.name,
+        }),
+      });
+      const data = await res.json();
+      if (data.recommendations && Array.isArray(data.recommendations)) {
+        setAiTips(data.recommendations);
+        setCheckedActions({});
+      } else {
+        setStatusMsg('AI Coach could not generate tips right now.');
+      }
+    } catch (err) {
+      setStatusMsg('AI Coach error: ' + err.message);
+    }
+    setLoadingAi(false);
+  }
+
   async function handleGoogleLogin() {
     setStatusMsg('');
     const { error } = await supabase.auth.signInWithOAuth({
@@ -158,6 +190,7 @@ export default function App() {
     setDietType('vegetarian');
     setWasteKg(0);
     setCheckedActions({});
+    setAiTips([]);
     setStatusMsg('');
   }
 
@@ -193,7 +226,6 @@ export default function App() {
     }
   }
 
-  // Real Doughnut Chart Data (no fake placeholders)
   const hasCurrentInput = stats.totalDaily > 0;
   const doughnutData = {
     labels: ['Transport', 'Home Energy', 'Diet', 'Solid Waste'],
@@ -215,7 +247,6 @@ export default function App() {
     ],
   };
 
-  // Real Line Chart Data strictly from Supabase rows
   const chronologicalLogs = [...logs].reverse();
   const lineData = {
     labels: chronologicalLogs.map((entry) => entry.log_date),
@@ -243,7 +274,7 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 font-sans pb-12">
-      {/* Top Deep Emerald Banner (Matches your screenshot) */}
+      {/* Top Deep Emerald Banner */}
       <header className="bg-[#064e3b] text-white px-4 md:px-8 py-6 shadow-md">
         <div className="max-w-7xl mx-auto flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
           <div className="flex items-center gap-4">
@@ -266,7 +297,6 @@ export default function App() {
             </div>
           </div>
 
-          {/* Action Controls: Reset + Real Google Auth */}
           <div className="flex flex-wrap items-center gap-2.5">
             <button
               type="button"
@@ -300,9 +330,8 @@ export default function App() {
         </div>
       </header>
 
-      {/* 4 KPI Summary Cards (Matches Screenshot Layout) */}
+      {/* 4 KPI Summary Cards */}
       <section className="max-w-7xl mx-auto px-4 md:px-8 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 mt-7">
-        {/* Card 1: Daily Carbon Output */}
         <div className="bg-white border border-slate-200/90 p-5 rounded-2xl shadow-sm flex flex-col justify-between">
           <div className="flex items-start justify-between">
             <div>
@@ -327,7 +356,6 @@ export default function App() {
           </p>
         </div>
 
-        {/* Card 2: Monthly Footprint */}
         <div className="bg-white border border-slate-200/90 p-5 rounded-2xl shadow-sm flex flex-col justify-between">
           <div className="flex items-start justify-between">
             <div>
@@ -363,7 +391,6 @@ export default function App() {
           </div>
         </div>
 
-        {/* Card 3: Annual Impact & Offset */}
         <div className="bg-white border border-slate-200/90 p-5 rounded-2xl shadow-sm flex flex-col justify-between">
           <div className="flex items-start justify-between">
             <div>
@@ -387,7 +414,6 @@ export default function App() {
           </p>
         </div>
 
-        {/* Card 4: Simulated Optimized (Dark Emerald Card from Screenshot) */}
         <div className="bg-[#064e3b] text-white p-5 rounded-2xl shadow-sm flex flex-col justify-between">
           <div className="flex items-start justify-between">
             <div>
@@ -548,10 +574,9 @@ export default function App() {
           )}
         </form>
 
-        {/* Right Column: Real Charts, Recommender & Real Cloud History */}
+        {/* Right Column: Real Charts, AI Recommender & Real Cloud History */}
         <div className="lg:col-span-7 space-y-6">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-            {/* Breakdown Doughnut */}
             <div className="bg-white border border-slate-200 p-5 rounded-2xl shadow-sm">
               <h3 className="text-sm font-bold text-slate-800 mb-3">
                 Current Emission Breakdown
@@ -573,7 +598,6 @@ export default function App() {
               </div>
             </div>
 
-            {/* Real Supabase History Chart */}
             <div className="bg-white border border-slate-200 p-5 rounded-2xl shadow-sm">
               <h3 className="text-sm font-bold text-slate-800 mb-3">
                 Real Logged History (Supabase)
@@ -610,16 +634,29 @@ export default function App() {
             </div>
           </div>
 
-          {/* Actionable Lifestyle Recommender */}
+          {/* Actionable Lifestyle Recommender + Gemini AI */}
           <div className="bg-white border border-slate-200 p-5 rounded-2xl shadow-sm">
-            <h3 className="flex items-center gap-2 text-sm font-bold text-[#064e3b] mb-3">
-              <Sparkles className="w-4 h-4 text-emerald-600" />
-              Sustainable Action Simulator (Top Driver: {stats.topDriver.name})
-            </h3>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <h3 className="flex items-center gap-2 text-sm font-bold text-[#064e3b]">
+                <Sparkles className="w-4 h-4 text-emerald-600" />
+                {aiTips.length > 0
+                  ? 'Gemini AI Personalized Action Plan'
+                  : `Sustainable Action Simulator (Top Driver: ${stats.topDriver.name})`}
+              </h3>
+              <button
+                type="button"
+                onClick={fetchAiRecommendations}
+                disabled={loadingAi}
+                className="px-3 py-1.5 text-xs font-semibold bg-[#064e3b] text-white rounded-lg hover:bg-emerald-800 transition"
+              >
+                {loadingAi ? 'Thinking...' : '✨ Ask Gemini AI'}
+              </button>
+            </div>
+
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {recommendations.map((rec) => (
+              {recommendations.map((rec, index) => (
                 <label
-                  key={rec.title}
+                  key={index}
                   className="flex items-start gap-3 p-3.5 bg-slate-50 border border-slate-200 rounded-xl cursor-pointer hover:border-emerald-500 transition"
                 >
                   <input

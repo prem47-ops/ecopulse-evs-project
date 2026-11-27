@@ -10,9 +10,12 @@ import {
   StatusBar,
   ActivityIndicator,
 } from 'react-native';
-import { Sprout, CloudUpload, CheckCircle2, RefreshCw } from 'lucide-react-native';
+import { Sprout, CloudUpload, CheckCircle2, RefreshCw, Sparkles } from 'lucide-react-native';
 import { supabase } from './supabaseClient';
 import { calculateDailyFootprint } from './carbonEngine';
+
+// Replace with your live Vercel URL (e.g., https://ecopulse-evs-project.vercel.app)
+const VERCEL_API_URL = 'https://YOUR_VERCEL_DOMAIN.vercel.app/api/eco-coach';
 
 const TRANSPORT_OPTIONS = [
   { id: 'walk_cycle', label: 'Walk / Cycle' },
@@ -39,6 +42,8 @@ export default function App() {
   const [loadingLogs, setLoadingLogs] = useState(true);
   const [saving, setSaving] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
+  const [aiTips, setAiTips] = useState([]);
+  const [loadingAi, setLoadingAi] = useState(false);
 
   const stats = calculateDailyFootprint({
     transportMode,
@@ -93,10 +98,38 @@ export default function App() {
     }
   }
 
+  async function fetchMobileAiTips() {
+    setLoadingAi(true);
+    setStatusMsg('');
+    try {
+      const res = await fetch(VERCEL_API_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          transportMode,
+          distanceKm: parseFloat(distanceKm) || 0,
+          electricityKwh: parseFloat(electricityKwh) || 0,
+          dietType,
+          wasteKg: parseFloat(wasteKg) || 0,
+          totalDaily: stats.totalDaily,
+          topDriver: stats.topDriver.name,
+        }),
+      });
+      const data = await res.json();
+      if (data.recommendations && Array.isArray(data.recommendations)) {
+        setAiTips(data.recommendations);
+      } else {
+        setStatusMsg('Could not load AI tips.');
+      }
+    } catch (err) {
+      setStatusMsg('AI Coach error: ' + err.message);
+    }
+    setLoadingAi(false);
+  }
+
   return (
     <SafeAreaView style={styles.container}>
       <StatusBar barStyle="light-content" backgroundColor="#064e3b" />
-      {/* Top Emerald Header */}
       <View style={styles.header}>
         <View style={styles.headerLeft}>
           <View style={styles.logoBox}>
@@ -113,7 +146,6 @@ export default function App() {
       </View>
 
       <ScrollView contentContainerStyle={styles.scrollContent}>
-        {/* KPI Row */}
         <View style={styles.kpiRow}>
           <View style={styles.kpiCard}>
             <Text style={styles.kpiLabel}>DAILY OUTPUT</Text>
@@ -127,7 +159,6 @@ export default function App() {
           </View>
         </View>
 
-        {/* Real Consumption Logger Card */}
         <View style={styles.card}>
           <Text style={styles.sectionTitle}>Log Real Daily Activity</Text>
 
@@ -212,6 +243,17 @@ export default function App() {
             </Text>
           </TouchableOpacity>
 
+          <TouchableOpacity
+            style={[styles.submitBtn, { backgroundColor: '#047857' }]}
+            onPress={fetchMobileAiTips}
+            disabled={loadingAi}
+          >
+            <Sparkles size={18} color="#ffffff" />
+            <Text style={styles.submitText}>
+              {loadingAi ? 'Asking Gemini AI...' : 'Get AI Eco-Coach Tips'}
+            </Text>
+          </TouchableOpacity>
+
           {statusMsg ? (
             <View style={styles.statusRow}>
               <CheckCircle2 size={15} color="#059669" />
@@ -220,7 +262,18 @@ export default function App() {
           ) : null}
         </View>
 
-        {/* Real Cloud Logs Feed */}
+        {aiTips.length > 0 && (
+          <View style={styles.card}>
+            <Text style={styles.sectionTitle}>Gemini AI Action Plan</Text>
+            {aiTips.map((tip, idx) => (
+              <View key={idx} style={styles.logRow}>
+                <Text style={[styles.logDate, { flex: 1, paddingRight: 8 }]}>{tip.title}</Text>
+                <Text style={styles.logTotal}>-{tip.saveKg} kg/mo</Text>
+              </View>
+            ))}
+          </View>
+        )}
+
         <View style={styles.card}>
           <Text style={styles.sectionTitle}>Recent Real Cloud Logs ({logs.length})</Text>
           {loadingLogs ? (
