@@ -10,7 +10,7 @@ import {
   StatusBar,
   ActivityIndicator,
 } from 'react-native';
-import { Sprout, CloudUpload, CheckCircle2, RefreshCw, Sparkles } from 'lucide-react-native';
+import { Sprout, CloudUpload, CheckCircle2, RefreshCw, Send, Bot } from 'lucide-react-native';
 import { supabase } from './supabaseClient';
 import { calculateDailyFootprint } from './carbonEngine';
 
@@ -42,8 +42,16 @@ export default function App() {
   const [loadingLogs, setLoadingLogs] = useState(true);
   const [saving, setSaving] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
-  const [aiTips, setAiTips] = useState([]);
-  const [loadingAi, setLoadingAi] = useState(false);
+
+  // Conversational AI Chat State
+  const [chatMessages, setChatMessages] = useState([
+    {
+      role: 'assistant',
+      text: 'Hi! Ask me anything about your carbon footprint or how to cut your emissions.',
+    },
+  ]);
+  const [chatInput, setChatInput] = useState('');
+  const [chatLoading, setChatLoading] = useState(false);
 
   const stats = calculateDailyFootprint({
     transportMode,
@@ -98,33 +106,55 @@ export default function App() {
     }
   }
 
-  async function fetchMobileAiTips() {
-    setLoadingAi(true);
-    setStatusMsg('');
+  async function handleSendChat() {
+    const trimmed = chatInput.trim();
+    if (!trimmed || chatLoading) return;
+
+    const updatedHistory = [...chatMessages, { role: 'user', text: trimmed }];
+    setChatMessages(updatedHistory);
+    setChatInput('');
+    setChatLoading(true);
+
     try {
+      const apiHistory = updatedHistory.filter(
+        (_, idx) => !(idx === 0 && updatedHistory[0].role === 'assistant')
+      );
+
       const res = await fetch(VERCEL_API_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          transportMode,
-          distanceKm: parseFloat(distanceKm) || 0,
-          electricityKwh: parseFloat(electricityKwh) || 0,
-          dietType,
-          wasteKg: parseFloat(wasteKg) || 0,
-          totalDaily: stats.totalDaily,
-          topDriver: stats.topDriver.name,
+          messages: apiHistory,
+          context: {
+            transportMode,
+            distanceKm: parseFloat(distanceKm) || 0,
+            electricityKwh: parseFloat(electricityKwh) || 0,
+            dietType,
+            wasteKg: parseFloat(wasteKg) || 0,
+            totalDaily: stats.totalDaily,
+            monthlyEstimate: stats.monthlyEstimate,
+            topDriver: stats.topDriver.name,
+            recentLogsCount: logs.length,
+          },
         }),
       });
+
       const data = await res.json();
-      if (data.recommendations && Array.isArray(data.recommendations)) {
-        setAiTips(data.recommendations);
-      } else {
-        setStatusMsg('Could not load AI tips.');
-      }
+      setChatMessages((prev) => [
+        ...prev,
+        {
+          role: 'assistant',
+          text: data.reply || data.error || 'Could not respond right now.',
+        },
+      ]);
     } catch (err) {
-      setStatusMsg('AI Coach error: ' + err.message);
+      setChatMessages((prev) => [
+        ...prev,
+        { role: 'assistant', text: 'Network error: ' + err.message },
+      ]);
     }
-    setLoadingAi(false);
+
+    setChatLoading(false);
   }
 
   return (
@@ -137,7 +167,7 @@ export default function App() {
           </View>
           <View>
             <Text style={styles.title}>EcoPulse Mobile</Text>
-            <Text style={styles.subtitle}>EVS Project • Live Cloud Sync</Text>
+            <Text style={styles.subtitle}>EVS Project • Live Cloud & AI</Text>
           </View>
         </View>
         <TouchableOpacity onPress={fetchLogs} style={styles.refreshBtn}>
@@ -159,6 +189,56 @@ export default function App() {
           </View>
         </View>
 
+        {/* Talk to EcoPulse AI Chat Card */}
+        <View style={styles.card}>
+          <View style={styles.chatHeaderRow}>
+            <Bot size={18} color="#064e3b" />
+            <Text style={styles.sectionTitle}>Talk to EcoPulse AI</Text>
+          </View>
+
+          <View style={styles.chatBox}>
+            {chatMessages.map((msg, idx) => (
+              <View
+                key={idx}
+                style={[
+                  styles.bubble,
+                  msg.role === 'user' ? styles.userBubble : styles.aiBubble,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.bubbleText,
+                    msg.role === 'user' ? styles.userBubbleText : styles.aiBubbleText,
+                  ]}
+                >
+                  {msg.text}
+                </Text>
+              </View>
+            ))}
+            {chatLoading && (
+              <Text style={styles.typingText}>EcoPulse AI is typing...</Text>
+            )}
+          </View>
+
+          <View style={styles.chatInputRow}>
+            <TextInput
+              style={[styles.input, { flex: 1 }]}
+              placeholder="Ask AI anything..."
+              placeholderTextColor="#94a3b8"
+              value={chatInput}
+              onChangeText={setChatInput}
+            />
+            <TouchableOpacity
+              style={styles.sendBtn}
+              onPress={handleSendChat}
+              disabled={chatLoading}
+            >
+              <Send size={18} color="#ffffff" />
+            </TouchableOpacity>
+          </View>
+        </View>
+
+        {/* Real Consumption Logger Card */}
         <View style={styles.card}>
           <Text style={styles.sectionTitle}>Log Real Daily Activity</Text>
 
@@ -243,17 +323,6 @@ export default function App() {
             </Text>
           </TouchableOpacity>
 
-          <TouchableOpacity
-            style={[styles.submitBtn, { backgroundColor: '#047857' }]}
-            onPress={fetchMobileAiTips}
-            disabled={loadingAi}
-          >
-            <Sparkles size={18} color="#ffffff" />
-            <Text style={styles.submitText}>
-              {loadingAi ? 'Asking Gemini AI...' : 'Get AI Eco-Coach Tips'}
-            </Text>
-          </TouchableOpacity>
-
           {statusMsg ? (
             <View style={styles.statusRow}>
               <CheckCircle2 size={15} color="#059669" />
@@ -261,18 +330,6 @@ export default function App() {
             </View>
           ) : null}
         </View>
-
-        {aiTips.length > 0 && (
-          <View style={styles.card}>
-            <Text style={styles.sectionTitle}>Gemini AI Action Plan</Text>
-            {aiTips.map((tip, idx) => (
-              <View key={idx} style={styles.logRow}>
-                <Text style={[styles.logDate, { flex: 1, paddingRight: 8 }]}>{tip.title}</Text>
-                <Text style={styles.logTotal}>-{tip.saveKg} kg/mo</Text>
-              </View>
-            ))}
-          </View>
-        )}
 
         <View style={styles.card}>
           <Text style={styles.sectionTitle}>Recent Real Cloud Logs ({logs.length})</Text>
@@ -341,7 +398,25 @@ const styles = StyleSheet.create({
     borderColor: '#e2e8f0',
     gap: 10,
   },
-  sectionTitle: { fontSize: 15, fontWeight: '700', color: '#0f172a', marginBottom: 2 },
+  chatHeaderRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  chatBox: {
+    backgroundColor: '#f8fafc',
+    borderRadius: 12,
+    padding: 10,
+    gap: 8,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+  },
+  bubble: { maxWidth: '85%', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 12 },
+  userBubble: { alignSelf: 'flex-end', backgroundColor: '#064e3b' },
+  aiBubble: { alignSelf: 'flex-start', backgroundColor: '#ffffff', borderWidth: 1, borderColor: '#e2e8f0' },
+  bubbleText: { fontSize: 12, lineHeight: 17 },
+  userBubbleText: { color: '#ffffff' },
+  aiBubbleText: { color: '#1e293b' },
+  typingText: { fontSize: 11, color: '#64748b', fontStyle: 'italic' },
+  chatInputRow: { flexDirection: 'row', gap: 8, alignItems: 'center' },
+  sendBtn: { backgroundColor: '#064e3b', padding: 11, borderRadius: 10 },
+  sectionTitle: { fontSize: 15, fontWeight: '700', color: '#0f172a' },
   inputLabel: { fontSize: 12, fontWeight: '600', color: '#475569' },
   input: {
     backgroundColor: '#f1f5f9',

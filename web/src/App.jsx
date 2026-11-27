@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import {
   Chart as ChartJS,
   ArcElement,
@@ -28,6 +28,9 @@ import {
   AlertTriangle,
   Award,
   Clock,
+  Send,
+  Bot,
+  User,
 } from 'lucide-react';
 import { supabase } from './supabaseClient';
 import { calculateDailyFootprint, getRecommendations } from './carbonEngine';
@@ -53,14 +56,23 @@ export default function App() {
   const [dietType, setDietType] = useState('vegetarian');
   const [wasteKg, setWasteKg] = useState(0);
 
-  // Real Supabase cloud logs & AI state
+  // Real Supabase cloud logs
   const [logs, setLogs] = useState([]);
   const [loadingLogs, setLoadingLogs] = useState(true);
   const [saving, setSaving] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
   const [checkedActions, setCheckedActions] = useState({});
-  const [aiTips, setAiTips] = useState([]);
-  const [loadingAi, setLoadingAi] = useState(false);
+
+  // Real Conversational AI Chat State
+  const [chatMessages, setChatMessages] = useState([
+    {
+      role: 'assistant',
+      text: 'Hi! I’m EcoPulse AI. Ask me anything about your carbon footprint, commute swaps in Pune/Maharashtra, electricity bills, or how to lower your emissions.',
+    },
+  ]);
+  const [chatInput, setChatInput] = useState('');
+  const [chatLoading, setChatLoading] = useState(false);
+  const chatEndRef = useRef(null);
 
   const stats = calculateDailyFootprint({
     transportMode,
@@ -76,17 +88,20 @@ export default function App() {
       ? Math.round((stats.topDriver.value / stats.totalDaily) * 100)
       : 0;
 
-  const recommendations =
-    aiTips.length > 0 ? aiTips : getRecommendations(stats.topDriver.name);
+  const recommendations = getRecommendations(stats.topDriver.name);
 
   const simulatedSavings = recommendations.reduce((sum, rec) => {
-    return checkedActions[rec.title] ? sum + Number(rec.saveKg || 0) : sum;
+    return checkedActions[rec.title] ? sum + rec.saveKg : sum;
   }, 0);
 
   const optimizedMonthly = Math.max(
     0,
     stats.monthlyEstimate - simulatedSavings
   ).toFixed(1);
+
+  useEffect(() => {
+    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [chatMessages, chatLoading]);
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
@@ -134,34 +149,57 @@ export default function App() {
     setLoadingLogs(false);
   }
 
-  async function fetchAiRecommendations() {
-    setLoadingAi(true);
-    setStatusMsg('');
+  async function handleSendChat(e, quickPrompt = null) {
+    if (e) e.preventDefault();
+    const textToSend = (quickPrompt || chatInput).trim();
+    if (!textToSend || chatLoading) return;
+
+    const updatedHistory = [...chatMessages, { role: 'user', text: textToSend }];
+    setChatMessages(updatedHistory);
+    setChatInput('');
+    setChatLoading(true);
+
     try {
+      // Send conversation history (skipping the initial greeting so first turn is 'user')
+      const apiHistory = updatedHistory.filter(
+        (_, idx) => !(idx === 0 && updatedHistory[0].role === 'assistant')
+      );
+
       const res = await fetch('/api/eco-coach', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          transportMode,
-          distanceKm: Number(distanceKm),
-          electricityKwh: Number(electricityKwh),
-          dietType,
-          wasteKg: Number(wasteKg),
-          totalDaily: stats.totalDaily,
-          topDriver: stats.topDriver.name,
+          messages: apiHistory,
+          context: {
+            transportMode,
+            distanceKm: Number(distanceKm),
+            electricityKwh: Number(electricityKwh),
+            dietType,
+            wasteKg: Number(wasteKg),
+            totalDaily: stats.totalDaily,
+            monthlyEstimate: stats.monthlyEstimate,
+            topDriver: stats.topDriver.name,
+            recentLogsCount: logs.length,
+          },
         }),
       });
+
       const data = await res.json();
-      if (data.recommendations && Array.isArray(data.recommendations)) {
-        setAiTips(data.recommendations);
-        setCheckedActions({});
-      } else {
-        setStatusMsg('AI Coach could not generate tips right now.');
-      }
+      setChatMessages((prev) => [
+        ...prev,
+        {
+          role: 'assistant',
+          text: data.reply || data.error || 'Sorry, I could not respond right now.',
+        },
+      ]);
     } catch (err) {
-      setStatusMsg('AI Coach error: ' + err.message);
+      setChatMessages((prev) => [
+        ...prev,
+        { role: 'assistant', text: 'Network error: ' + err.message },
+      ]);
     }
-    setLoadingAi(false);
+
+    setChatLoading(false);
   }
 
   async function handleGoogleLogin() {
@@ -190,7 +228,6 @@ export default function App() {
     setDietType('vegetarian');
     setWasteKg(0);
     setCheckedActions({});
-    setAiTips([]);
     setStatusMsg('');
   }
 
@@ -233,11 +270,11 @@ export default function App() {
       {
         data: hasCurrentInput
           ? [
-            stats.transportCo2,
-            stats.energyCo2,
-            stats.dietCo2,
-            stats.wasteCo2,
-          ]
+              stats.transportCo2,
+              stats.energyCo2,
+              stats.dietCo2,
+              stats.wasteCo2,
+            ]
           : [1],
         backgroundColor: hasCurrentInput
           ? ['#059669', '#f59e0b', '#0284c7', '#e11d48']
@@ -291,8 +328,7 @@ export default function App() {
                 </span>
               </div>
               <p className="text-sm text-emerald-100/85 mt-0.5">
-                Personal Carbon Footprint Tracker &amp; Sustainable Lifestyle
-                Recommender
+                Personal Carbon Footprint Tracker &amp; Conversational AI Coach
               </p>
             </div>
           </div>
@@ -444,137 +480,235 @@ export default function App() {
 
       {/* Main Content Grid */}
       <main className="max-w-7xl mx-auto px-4 md:px-8 grid grid-cols-1 lg:grid-cols-12 gap-6 mt-7">
-        {/* Left Column: Real Consumption Logger */}
-        <form
-          onSubmit={handleSaveRealLog}
-          className="lg:col-span-5 bg-white border border-slate-200 p-6 rounded-2xl shadow-sm space-y-4"
-        >
-          <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-            <h2 className="text-base font-bold text-slate-800">
-              Log Real Daily Activity
-            </h2>
-            {session ? (
-              <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
-                Synced Account
-              </span>
-            ) : (
-              <span className="text-[11px] font-medium text-slate-400">
-                Guest Mode
-              </span>
-            )}
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-slate-600 mb-1">
-              User Email
-            </label>
-            <input
-              type="email"
-              placeholder="Sign in with Google or enter email"
-              value={session?.user?.email || userEmail}
-              onChange={(e) => setUserEmail(e.target.value)}
-              disabled={Boolean(session)}
-              required
-              className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2 text-sm text-slate-900 focus:outline-none focus:border-emerald-600 disabled:bg-slate-100"
-            />
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-600 mb-1">
-                <Car className="w-3.5 h-3.5 text-emerald-600" /> Transport Mode
-              </label>
-              <select
-                value={transportMode}
-                onChange={(e) => setTransportMode(e.target.value)}
-                className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm text-slate-900 focus:outline-none focus:border-emerald-600"
-              >
-                <option value="walk_cycle">Walk / Bicycle (0 kg/km)</option>
-                <option value="metro_bus">Metro / Bus (0.04 kg/km)</option>
-                <option value="two_wheeler">Two-Wheeler (0.08 kg/km)</option>
-                <option value="car_petrol">Petrol Car (0.19 kg/km)</option>
-              </select>
+        {/* Left Column: Logger + Conversational AI Chat */}
+        <div className="lg:col-span-5 space-y-6">
+          <form
+            onSubmit={handleSaveRealLog}
+            className="bg-white border border-slate-200 p-6 rounded-2xl shadow-sm space-y-4"
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h2 className="text-base font-bold text-slate-800">
+                Log Real Daily Activity
+              </h2>
+              {session ? (
+                <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
+                  Synced Account
+                </span>
+              ) : (
+                <span className="text-[11px] font-medium text-slate-400">
+                  Guest Mode
+                </span>
+              )}
             </div>
+
             <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1">
-                Distance (km/day)
+                User Email
               </label>
               <input
-                type="number"
-                min="0"
-                step="0.5"
-                value={distanceKm}
-                onChange={(e) => setDistanceKm(e.target.value)}
-                className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm text-slate-900 focus:outline-none focus:border-emerald-600"
+                type="email"
+                placeholder="Sign in with Google or enter email"
+                value={session?.user?.email || userEmail}
+                onChange={(e) => setUserEmail(e.target.value)}
+                disabled={Boolean(session)}
+                required
+                className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2 text-sm text-slate-900 focus:outline-none focus:border-emerald-600 disabled:bg-slate-100"
               />
             </div>
-          </div>
 
-          <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-600 mb-1">
+                  <Car className="w-3.5 h-3.5 text-emerald-600" /> Transport Mode
+                </label>
+                <select
+                  value={transportMode}
+                  onChange={(e) => setTransportMode(e.target.value)}
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm text-slate-900 focus:outline-none focus:border-emerald-600"
+                >
+                  <option value="walk_cycle">Walk / Bicycle (0 kg/km)</option>
+                  <option value="metro_bus">Metro / Bus (0.04 kg/km)</option>
+                  <option value="two_wheeler">Two-Wheeler (0.08 kg/km)</option>
+                  <option value="car_petrol">Petrol Car (0.19 kg/km)</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  Distance (km/day)
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.5"
+                  value={distanceKm}
+                  onChange={(e) => setDistanceKm(e.target.value)}
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm text-slate-900 focus:outline-none focus:border-emerald-600"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-600 mb-1">
+                  <Zap className="w-3.5 h-3.5 text-amber-500" /> Electricity
+                  (kWh/day)
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.1"
+                  value={electricityKwh}
+                  onChange={(e) => setElectricityKwh(e.target.value)}
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm text-slate-900 focus:outline-none focus:border-emerald-600"
+                />
+              </div>
+              <div>
+                <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-600 mb-1">
+                  <Trash2 className="w-3.5 h-3.5 text-rose-500" /> Solid Waste
+                  (kg/day)
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.1"
+                  value={wasteKg}
+                  onChange={(e) => setWasteKg(e.target.value)}
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm text-slate-900 focus:outline-none focus:border-emerald-600"
+                />
+              </div>
+            </div>
+
             <div>
               <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-600 mb-1">
-                <Zap className="w-3.5 h-3.5 text-amber-500" /> Electricity
-                (kWh/day)
+                <Utensils className="w-3.5 h-3.5 text-sky-600" /> Daily Diet
+                Profile
               </label>
-              <input
-                type="number"
-                min="0"
-                step="0.1"
-                value={electricityKwh}
-                onChange={(e) => setElectricityKwh(e.target.value)}
+              <select
+                value={dietType}
+                onChange={(e) => setDietType(e.target.value)}
                 className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm text-slate-900 focus:outline-none focus:border-emerald-600"
-              />
+              >
+                <option value="vegan">100% Plant-Based / Vegan (1.5 kg)</option>
+                <option value="vegetarian">Vegetarian (2.1 kg)</option>
+                <option value="mixed">Mixed Diet (3.3 kg)</option>
+                <option value="heavy_meat">High Meat Consumption (4.8 kg)</option>
+              </select>
             </div>
-            <div>
-              <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-600 mb-1">
-                <Trash2 className="w-3.5 h-3.5 text-rose-500" /> Solid Waste
-                (kg/day)
-              </label>
-              <input
-                type="number"
-                min="0"
-                step="0.1"
-                value={wasteKg}
-                onChange={(e) => setWasteKg(e.target.value)}
-                className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm text-slate-900 focus:outline-none focus:border-emerald-600"
-              />
-            </div>
-          </div>
 
-          <div>
-            <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-600 mb-1">
-              <Utensils className="w-3.5 h-3.5 text-sky-600" /> Daily Diet
-              Profile
-            </label>
-            <select
-              value={dietType}
-              onChange={(e) => setDietType(e.target.value)}
-              className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm text-slate-900 focus:outline-none focus:border-emerald-600"
+            <button
+              type="submit"
+              disabled={saving}
+              className="w-full flex items-center justify-center gap-2 bg-[#064e3b] hover:bg-emerald-800 text-white font-semibold py-2.5 rounded-xl transition shadow-sm"
             >
-              <option value="vegan">100% Plant-Based / Vegan (1.5 kg)</option>
-              <option value="vegetarian">Vegetarian (2.1 kg)</option>
-              <option value="mixed">Mixed Diet (3.3 kg)</option>
-              <option value="heavy_meat">High Meat Consumption (4.8 kg)</option>
-            </select>
+              <CloudUpload className="w-4 h-4" />
+              {saving ? 'Saving to Database...' : 'Save Real Log to Cloud'}
+            </button>
+
+            {statusMsg && (
+              <p className="text-xs font-medium text-emerald-700 flex items-center gap-1.5 pt-1">
+                <CheckCircle2 className="w-4 h-4" /> {statusMsg}
+              </p>
+            )}
+          </form>
+
+          {/* Conversational AI Chat Box */}
+          <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden flex flex-col">
+            <div className="bg-[#064e3b] text-white px-5 py-3.5 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Bot className="w-5 h-5 text-emerald-300" />
+                <div>
+                  <h2 className="text-sm font-bold">Talk to EcoPulse AI</h2>
+                  <p className="text-[11px] text-emerald-200">
+                    Knows your live {stats.totalDaily.toFixed(2)} kg/day footprint
+                  </p>
+                </div>
+              </div>
+              <span className="text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-800 text-emerald-200">
+                Live Chat
+              </span>
+            </div>
+
+            {/* Chat History */}
+            <div className="p-4 h-72 overflow-y-auto space-y-3 bg-slate-50/70">
+              {chatMessages.map((msg, i) => (
+                <div
+                  key={i}
+                  className={`flex items-start gap-2.5 ${
+                    msg.role === 'user' ? 'justify-end' : 'justify-start'
+                  }`}
+                >
+                  {msg.role === 'assistant' && (
+                    <div className="w-7 h-7 rounded-full bg-emerald-100 text-[#064e3b] flex items-center justify-center shrink-0 mt-0.5">
+                      <Bot className="w-4 h-4" />
+                    </div>
+                  )}
+                  <div
+                    className={`max-w-[82%] px-3.5 py-2.5 rounded-2xl text-xs leading-relaxed ${
+                      msg.role === 'user'
+                        ? 'bg-[#064e3b] text-white rounded-br-none'
+                        : 'bg-white border border-slate-200 text-slate-800 rounded-bl-none shadow-sm'
+                    }`}
+                  >
+                    {msg.text}
+                  </div>
+                  {msg.role === 'user' && (
+                    <div className="w-7 h-7 rounded-full bg-slate-200 text-slate-700 flex items-center justify-center shrink-0 mt-0.5">
+                      <User className="w-4 h-4" />
+                    </div>
+                  )}
+                </div>
+              ))}
+              {chatLoading && (
+                <div className="flex items-center gap-2 text-xs text-slate-400">
+                  <Bot className="w-4 h-4 text-emerald-600 animate-pulse" />
+                  EcoPulse AI is typing...
+                </div>
+              )}
+              <div ref={chatEndRef} />
+            </div>
+
+            {/* Quick Starter Prompts */}
+            <div className="px-4 py-2 bg-white border-t border-slate-100 flex gap-1.5 overflow-x-auto">
+              {[
+                'How can I cut my biggest emission?',
+                'Is my score better than India average?',
+                'Give me a 7-day eco challenge',
+              ].map((promptText) => (
+                <button
+                  key={promptText}
+                  type="button"
+                  onClick={() => handleSendChat(null, promptText)}
+                  className="text-[11px] whitespace-nowrap px-2.5 py-1 rounded-full bg-emerald-50 text-[#064e3b] hover:bg-emerald-100 border border-emerald-200/70 transition"
+                >
+                  {promptText}
+                </button>
+              ))}
+            </div>
+
+            {/* Message Input */}
+            <form
+              onSubmit={handleSendChat}
+              className="p-3 bg-white border-t border-slate-200 flex items-center gap-2"
+            >
+              <input
+                type="text"
+                placeholder="Ask EcoPulse AI anything..."
+                value={chatInput}
+                onChange={(e) => setChatInput(e.target.value)}
+                className="flex-1 bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2 text-xs text-slate-900 focus:outline-none focus:border-emerald-600"
+              />
+              <button
+                type="submit"
+                disabled={chatLoading || !chatInput.trim()}
+                className="p-2.5 bg-[#064e3b] hover:bg-emerald-800 disabled:opacity-50 text-white rounded-xl transition"
+              >
+                <Send className="w-4 h-4" />
+              </button>
+            </form>
           </div>
+        </div>
 
-          <button
-            type="submit"
-            disabled={saving}
-            className="w-full flex items-center justify-center gap-2 bg-[#064e3b] hover:bg-emerald-800 text-white font-semibold py-2.5 rounded-xl transition shadow-sm"
-          >
-            <CloudUpload className="w-4 h-4" />
-            {saving ? 'Saving to Database...' : 'Save Real Log to Cloud'}
-          </button>
-
-          {statusMsg && (
-            <p className="text-xs font-medium text-emerald-700 flex items-center gap-1.5 pt-1">
-              <CheckCircle2 className="w-4 h-4" /> {statusMsg}
-            </p>
-          )}
-        </form>
-
-        {/* Right Column: Real Charts, AI Recommender & Real Cloud History */}
+        {/* Right Column: Charts, Action Simulator & Real Cloud History */}
         <div className="lg:col-span-7 space-y-6">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
             <div className="bg-white border border-slate-200 p-5 rounded-2xl shadow-sm">
@@ -634,29 +768,15 @@ export default function App() {
             </div>
           </div>
 
-          {/* Actionable Lifestyle Recommender + Gemini AI */}
           <div className="bg-white border border-slate-200 p-5 rounded-2xl shadow-sm">
-            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-              <h3 className="flex items-center gap-2 text-sm font-bold text-[#064e3b]">
-                <Sparkles className="w-4 h-4 text-emerald-600" />
-                {aiTips.length > 0
-                  ? 'Gemini AI Personalized Action Plan'
-                  : `Sustainable Action Simulator (Top Driver: ${stats.topDriver.name})`}
-              </h3>
-              <button
-                type="button"
-                onClick={fetchAiRecommendations}
-                disabled={loadingAi}
-                className="px-3 py-1.5 text-xs font-semibold bg-[#064e3b] text-white rounded-lg hover:bg-emerald-800 transition"
-              >
-                {loadingAi ? 'Thinking...' : '✨ Ask Gemini AI'}
-              </button>
-            </div>
-
+            <h3 className="flex items-center gap-2 text-sm font-bold text-[#064e3b] mb-3">
+              <Sparkles className="w-4 h-4 text-emerald-600" />
+              Sustainable Action Simulator (Top Driver: {stats.topDriver.name})
+            </h3>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {recommendations.map((rec, index) => (
+              {recommendations.map((rec) => (
                 <label
-                  key={index}
+                  key={rec.title}
                   className="flex items-start gap-3 p-3.5 bg-slate-50 border border-slate-200 rounded-xl cursor-pointer hover:border-emerald-500 transition"
                 >
                   <input
@@ -683,7 +803,6 @@ export default function App() {
             </div>
           </div>
 
-          {/* Real Database Entries Table */}
           <div className="bg-white border border-slate-200 p-5 rounded-2xl shadow-sm">
             <h3 className="flex items-center gap-2 text-sm font-bold text-slate-800 mb-3">
               <Clock className="w-4 h-4 text-slate-500" />
