@@ -15,7 +15,7 @@ import { supabase } from './supabaseClient';
 import { calculateDailyFootprint } from './carbonEngine';
 
 // Replace with your live Vercel URL (e.g., https://ecopulse-evs-project.vercel.app)
-const VERCEL_API_URL = 'https://YOUR_VERCEL_DOMAIN.vercel.app/api/eco-coach';
+const VERCEL_API_URL = 'https://ecopulse-evs-project.vercel.app/api/eco-coach';
 
 const TRANSPORT_OPTIONS = [
   { id: 'walk_cycle', label: 'Walk / Cycle' },
