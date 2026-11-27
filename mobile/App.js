@@ -140,13 +140,42 @@ export default function App() {
       });
 
       const data = await res.json();
-      setChatMessages((prev) => [
-        ...prev,
-        {
-          role: 'assistant',
-          text: data.reply || data.error || 'Could not respond right now.',
-        },
-      ]);
+      let assistantReply = data.reply || data.error || 'Could not respond right now.';
+
+      if (data.shouldLog && data.extractedLog) {
+        const log = data.extractedLog;
+        setTransportMode(log.transportMode);
+        setDistanceKm(String(log.distanceKm));
+        setElectricityKwh(String(log.electricityKwh));
+        setDietType(log.dietType);
+        setWasteKg(String(log.wasteKg));
+
+        const freshStats = calculateDailyFootprint(log);
+        const email = userEmail.trim();
+
+        if (email) {
+          const { error } = await supabase.from('activity_logs').insert([
+            {
+              user_email: email,
+              transport_mode: log.transportMode,
+              distance_km: Number(log.distanceKm),
+              electricity_kwh: Number(log.electricityKwh),
+              diet_type: log.dietType,
+              waste_kg: Number(log.wasteKg),
+              total_co2_kg: freshStats.totalDaily,
+            },
+          ]);
+
+          if (!error) {
+            assistantReply += `\n\n✅ Saved to Supabase (${freshStats.totalDaily.toFixed(2)} kg CO₂e).`;
+            fetchLogs();
+          }
+        } else {
+          assistantReply += `\n\nℹ️ Updated inputs (${freshStats.totalDaily.toFixed(2)} kg CO₂e). Enter your email below to auto-save!`;
+        }
+      }
+
+      setChatMessages((prev) => [...prev, { role: 'assistant', text: assistantReply }]);
     } catch (err) {
       setChatMessages((prev) => [
         ...prev,
