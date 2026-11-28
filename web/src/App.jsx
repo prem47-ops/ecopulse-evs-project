@@ -892,8 +892,8 @@ export default function App() {
                   key={nav.id}
                   onClick={() => setActiveTab(nav.id)}
                   className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold transition ${active
-                      ? 'bg-[#10b981] text-[#002113] font-bold shadow-md'
-                      : 'text-[#bbcabf] hover:bg-[#1b2b3f] hover:text-white'
+                    ? 'bg-[#10b981] text-[#002113] font-bold shadow-md'
+                    : 'text-[#bbcabf] hover:bg-[#1b2b3f] hover:text-white'
                     }`}
                 >
                   <Icon className="w-4 h-4" />
@@ -915,8 +915,8 @@ export default function App() {
                 <div
                   key={b.name}
                   className={`text-[11px] px-2 py-1 rounded border ${b.unlocked
-                      ? 'bg-[#4edea3]/10 border-[#4edea3]/30 text-[#4edea3]'
-                      : 'bg-[#0b1c30] border-[#1b2b3f] text-[#86948a]'
+                    ? 'bg-[#4edea3]/10 border-[#4edea3]/30 text-[#4edea3]'
+                    : 'bg-[#0b1c30] border-[#1b2b3f] text-[#86948a]'
                     }`}
                 >
                   {b.unlocked ? '✓ ' : '○ '}
@@ -935,8 +935,8 @@ export default function App() {
                 key={t.id}
                 onClick={() => setActiveTab(t.id)}
                 className={`px-3.5 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap ${activeTab === t.id
-                    ? 'bg-[#4edea3] text-[#003824]'
-                    : 'bg-[#102034] text-[#bbcabf]'
+                  ? 'bg-[#4edea3] text-[#003824]'
+                  : 'bg-[#102034] text-[#bbcabf]'
                   }`}
               >
                 {t.label}
@@ -1340,8 +1340,8 @@ export default function App() {
                         )}
                         <div
                           className={`max-w-[82%] px-3 py-2 rounded-xl text-xs leading-relaxed whitespace-pre-line ${m.role === 'user'
-                              ? 'bg-[#4edea3] text-[#003824] font-medium'
-                              : 'bg-[#102034] border border-[#26364a] text-[#d3e4fe]'
+                            ? 'bg-[#4edea3] text-[#003824] font-medium'
+                            : 'bg-[#102034] border border-[#26364a] text-[#d3e4fe]'
                             }`}
                         >
                           {m.text}
@@ -1544,7 +1544,7 @@ export default function App() {
             <div className="space-y-6">
               <div className="rounded-xl bg-[#0b1c30] border border-[#26364a] p-6">
                 <span className="text-[10px] uppercase tracking-widest text-[#4edea3] font-bold">
-                  MITAOE EVS Syllabus Alignment • Heads 1 to 4
+
                 </span>
                 <h2 className="text-2xl font-bold text-white mt-1">
                   3R Circularity, Material Balance &amp; SDG Intelligence Lab
@@ -1559,7 +1559,7 @@ export default function App() {
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#1b2b3f] pb-3">
                   <div>
                     <span className="text-[10px] uppercase tracking-widest text-[#ffb95f] font-bold">
-                      Syllabus Head 2 • Pollution Monitoring &amp; Control
+                      Pollution Monitoring &amp; Control
                     </span>
                     <h3 className="text-base font-bold text-white">
                       Live Carbon &amp; Resource Material Balance Equation
@@ -1628,7 +1628,7 @@ export default function App() {
                 <div className="rounded-xl bg-[#102034] border border-[#26364a] p-5 space-y-4">
                   <div>
                     <span className="text-[10px] uppercase tracking-widest text-[#9ddf2e] font-bold">
-                      Syllabus Head 1 • Reduce, Reuse, Recycle
+                      Reduce, Reuse, Recycle
                     </span>
                     <h3 className="text-base font-bold text-white mt-0.5">
                       Circular Waste Diversion Breakdown
@@ -1683,7 +1683,7 @@ export default function App() {
                   <div className="flex items-center justify-between">
                     <div>
                       <span className="text-[10px] uppercase tracking-widest text-[#4edea3] font-bold">
-                        Syllabus Head 3 • Sustainable Development
+                        Sustainable Development
                       </span>
                       <h3 className="text-base font-bold text-white mt-0.5">
                         UN SDG Campus Alignment Matrix
@@ -1739,7 +1739,7 @@ export default function App() {
                 <div className="flex items-center gap-2">
                   <Cpu className="w-4 h-4 text-[#4edea3]" />
                   <span className="text-[10px] uppercase tracking-widest text-[#4edea3] font-bold">
-                    Syllabus Head 4 • Environmental Innovations
+                    Environmental Innovations
                   </span>
                 </div>
                 <div className="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs">
@@ -1854,8 +1854,8 @@ export default function App() {
                                   }))
                                 }
                                 className={`px-2 py-1 rounded text-[11px] font-bold ${chosenKg === kg
-                                    ? 'bg-[#4edea3] text-[#003824]'
-                                    : 'bg-[#1b2b3f] text-[#bbcabf]'
+                                  ? 'bg-[#4edea3] text-[#003824]'
+                                  : 'bg-[#1b2b3f] text-[#bbcabf]'
                                   }`}
                               >
                                 {kg}kg
@@ -2120,10 +2120,10 @@ export default function App() {
                           </div>
                           <span
                             className={`text-[10px] font-bold uppercase px-2.5 py-0.5 rounded-full ${tk.status === 'resolved'
-                                ? 'bg-[#4edea3]/20 text-[#4edea3]'
-                                : tk.status === 'in_progress'
-                                  ? 'bg-[#ffb95f]/20 text-[#ffb95f]'
-                                  : 'bg-[#ff6b6b]/20 text-[#ffb4ab]'
+                              ? 'bg-[#4edea3]/20 text-[#4edea3]'
+                              : tk.status === 'in_progress'
+                                ? 'bg-[#ffb95f]/20 text-[#ffb95f]'
+                                : 'bg-[#ff6b6b]/20 text-[#ffb4ab]'
                               }`}
                           >
                             {tk.status.replace('_', ' ')}
@@ -2330,8 +2330,8 @@ export default function App() {
                           <td className="py-2.5 pr-4">
                             <span
                               className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${u.role === 'admin'
-                                  ? 'bg-[#ffb95f]/20 text-[#ffb95f]'
-                                  : 'bg-[#4edea3]/15 text-[#4edea3]'
+                                ? 'bg-[#ffb95f]/20 text-[#ffb95f]'
+                                : 'bg-[#4edea3]/15 text-[#4edea3]'
                                 }`}
                             >
                               {u.role}
