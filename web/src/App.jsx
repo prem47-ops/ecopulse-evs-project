@@ -33,6 +33,10 @@ import {
   Download,
   UserPlus,
   FileSpreadsheet,
+  MapPin,
+  Flame,
+  AlertTriangle,
+  Navigation,
 } from 'lucide-react';
 import { supabase } from './supabaseClient';
 import { calculateDailyFootprint, getRecommendations } from './carbonEngine';
@@ -46,6 +50,17 @@ ChartJS.register(
   PointElement,
   LineElement
 );
+
+const MITAOE_COORDS = { lat: 18.6752, lng: 73.8926 };
+
+const CAMPUS_ROUTES = [
+  { id: 'custom', label: 'Custom Distance (Manual)', km: null, mode: null },
+  { id: 'hostel', label: 'Alandi Hostel → MITAOE Block (1.2 km)', km: 1.2, mode: 'walk_cycle' },
+  { id: 'dighi', label: 'Dighi → Alandi MITAOE (7.5 km)', km: 7.5, mode: 'metro_bus' },
+  { id: 'bhosari', label: 'Bhosari → Alandi MITAOE (9.5 km)', km: 9.5, mode: 'two_wheeler' },
+  { id: 'pimpri', label: 'Pimpri / Chinchwad → Alandi (14.0 km)', km: 14.0, mode: 'metro_bus' },
+  { id: 'swargate', label: 'Swargate / Pune Station → Alandi (22.0 km)', km: 22.0, mode: 'metro_bus' },
+];
 
 const OFFSET_PROJECTS = [
   {
@@ -80,6 +95,21 @@ const OFFSET_PROJECTS = [
   },
 ];
 
+function computeHaversineKm(lat1, lon1, lat2, lon2) {
+  const toRad = (deg) => (deg * Math.PI) / 180;
+  const R = 6371;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) *
+    Math.cos(toRad(lat2)) *
+    Math.sin(dLon / 2) *
+    Math.sin(dLon / 2);
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return Math.max(0.5, Number((R * c * 1.22).toFixed(1))); // 1.22x road-winding factor
+}
+
 export default function App() {
   const [activeTab, setActiveTab] = useState('dashboard'); // 'dashboard' | 'offsets' | 'squads' | 'admin'
   const [session, setSession] = useState(null);
@@ -87,14 +117,20 @@ export default function App() {
   const [squadName, setSquadName] = useState('MITAOE SE-A');
 
   // Hierarchical Role State (Admin -> Users)
-  const [userRole, setUserRole] = useState('user'); // 'admin' | 'user'
+  const [userRole, setUserRole] = useState('user');
   const [allUsers, setAllUsers] = useState([]);
   const [newUserEmail, setNewUserEmail] = useState('');
   const [newUserRole, setNewUserRole] = useState('user');
   const [newUserSquad, setNewUserSquad] = useState('MITAOE SE-A');
   const [adminMsg, setAdminMsg] = useState('');
+  const [monthlyCarbonCap, setMonthlyCarbonCap] = useState(() => {
+    const saved = localStorage.getItem('ecopulse_monthly_cap');
+    return saved ? Number(saved) : 1500;
+  });
 
-  // Activity Inputs
+  // Activity Inputs & Route/GPS State
+  const [selectedRoute, setSelectedRoute] = useState('custom');
+  const [gpsStatus, setGpsStatus] = useState('');
   const [transportMode, setTransportMode] = useState('walk_cycle');
   const [distanceKm, setDistanceKm] = useState(0);
   const [electricityKwh, setElectricityKwh] = useState(0);
@@ -118,7 +154,7 @@ export default function App() {
   const [chatMessages, setChatMessages] = useState([
     {
       role: 'assistant',
-      text: 'Welcome to EcoPulse Telemetry. Tell me your daily commute, electricity kWh, or meals—I will calculate your CO₂e, update your dashboard, and log it to Supabase.',
+      text: 'Welcome to EcoPulse Telemetry. Pick a Pune–Alandi commute route, use Live GPS, or describe your day—I will calculate your CO₂e, update your dashboard, and log it to Supabase.',
     },
   ]);
   const [chatInput, setChatInput] = useState('');
@@ -209,9 +245,44 @@ export default function App() {
       .from('activity_logs')
       .select('*')
       .order('created_at', { ascending: false })
-      .limit(50);
+      .limit(100);
     if (!error && data) setLogs(data);
     setLoadingLogs(false);
+  }
+
+  function handleRouteSelect(routeId) {
+    setSelectedRoute(routeId);
+    setGpsStatus('');
+    const found = CAMPUS_ROUTES.find((r) => r.id === routeId);
+    if (found && found.km !== null) {
+      setDistanceKm(found.km);
+      if (found.mode) setTransportMode(found.mode);
+    }
+  }
+
+  function handleUseLiveGps() {
+    if (!navigator.geolocation) {
+      setGpsStatus('GPS not supported on this browser.');
+      return;
+    }
+    setGpsStatus('Locating coordinates...');
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const km = computeHaversineKm(
+          pos.coords.latitude,
+          pos.coords.longitude,
+          MITAOE_COORDS.lat,
+          MITAOE_COORDS.lng
+        );
+        setSelectedRoute('custom');
+        setDistanceKm(km);
+        setGpsStatus(`GPS locked: ${km} km to MITAOE Alandi`);
+      },
+      () => {
+        setGpsStatus('Location permission denied. Enter distance manually.');
+      },
+      { enableHighAccuracy: true, timeout: 8000 }
+    );
   }
 
   async function handleSaveRealLog(e) {
@@ -224,7 +295,6 @@ export default function App() {
     setSaving(true);
     setStatusMsg('');
 
-    // Auto-register user in user_roles if not present
     await supabase
       .from('user_roles')
       .upsert(
@@ -296,6 +366,12 @@ export default function App() {
     }
   }
 
+  function handleUpdateMonthlyCap(val) {
+    const parsed = Math.max(100, Number(val) || 1500);
+    setMonthlyCarbonCap(parsed);
+    localStorage.setItem('ecopulse_monthly_cap', String(parsed));
+  }
+
   function handleExportCsv() {
     const headers = [
       'ID',
@@ -308,6 +384,7 @@ export default function App() {
       'Diet',
       'Waste (kg)',
       'Total CO2e (kg)',
+      'Outlier Flag',
     ];
     const rows = logs.map((r) => [
       r.id,
@@ -320,6 +397,7 @@ export default function App() {
       r.diet_type,
       r.waste_kg,
       r.total_co2_kg,
+      Number(r.total_co2_kg) > 25 ? 'HIGH_OUTLIER' : 'NORMAL',
     ]);
     const csvContent =
       'data:text/csv;charset=utf-8,' +
@@ -440,13 +518,14 @@ export default function App() {
       '   ECOPULSE CAMPUS CLIMATE ACTION CERTIFICATE',
       '   MIT Academy of Engineering (MITAOE), Alandi, Pune',
       '====================================================',
-      `Issued To   : ${name}`,
-      `Role        : ${userRole.toUpperCase()}`,
-      `Squad       : ${squadName}`,
-      `Daily Output: ${stats.totalDaily.toFixed(2)} kg CO2e/day`,
-      `Trees Offset: ${stats.treesNeeded} mature trees/year`,
-      `UN SDG Goal : SDG 13 (Climate Action) & SDG 12`,
-      `Verified On : ${new Date().toLocaleDateString()}`,
+      `Issued To      : ${name}`,
+      `Access Role    : ${userRole.toUpperCase()}`,
+      `Squad          : ${squadName}`,
+      `Daily Output   : ${stats.totalDaily.toFixed(2)} kg CO2e/day`,
+      `Green Streak   : ${greenStreak} low-carbon days`,
+      `Trees Offset   : ${stats.treesNeeded} mature trees/year`,
+      `UN SDG Goal    : SDG 13 (Climate Action) & SDG 12`,
+      `Verified On    : ${new Date().toLocaleDateString()}`,
       '====================================================',
     ].join('\n');
 
@@ -459,12 +538,49 @@ export default function App() {
     URL.revokeObjectURL(url);
   }
 
-  // Filter logs for standard Users vs. full visibility for Admins
+  // Personal vs. Campus-Wide Log Filtering
   const activeEmailLower = (session?.user?.email || userEmail).trim().toLowerCase();
-  const visibleUserLogs =
-    userRole === 'admin'
-      ? logs
-      : logs.filter((r) => (r.user_email || '').toLowerCase() === activeEmailLower);
+  const personalLogs = logs.filter(
+    (r) => (r.user_email || '').toLowerCase() === activeEmailLower
+  );
+  const visibleUserLogs = userRole === 'admin' ? logs : personalLogs;
+
+  // Low-Carbon Streak Calculation (consecutive logs <= 3.30 kg CO2e)
+  let greenStreak = 0;
+  for (const entry of personalLogs) {
+    if (Number(entry.total_co2_kg) <= 3.3) {
+      greenStreak += 1;
+    } else {
+      break;
+    }
+  }
+
+  const earnedBadges = [
+    {
+      name: 'First Telemetry Sync',
+      unlocked: personalLogs.length >= 1,
+      desc: 'Logged at least 1 verified entry',
+    },
+    {
+      name: '3-Day UN Target Streak',
+      unlocked: greenStreak >= 3,
+      desc: '3 consecutive logs ≤ 3.30 kg CO₂e',
+    },
+    {
+      name: 'Zero-Motorized Commuter',
+      unlocked: personalLogs.some(
+        (l) => l.transport_mode === 'walk_cycle' || l.transport_mode === 'metro_bus'
+      ),
+      desc: 'Used cycle, walk, or PMPML transit',
+    },
+  ];
+
+  // Admin Campus Carbon Budget & Outlier Detection
+  const budgetUsedPct = Math.min(
+    100,
+    Math.round((totalLoggedCo2 / monthlyCarbonCap) * 100)
+  );
+  const flaggedOutliers = logs.filter((r) => Number(r.total_co2_kg) > 25);
 
   const squadMap = logs.reduce((acc, row) => {
     const key = row.squad_name || 'MITAOE SE-A';
@@ -552,6 +668,11 @@ export default function App() {
         </div>
 
         <div className="flex items-center gap-3">
+          <div className="hidden xl:flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#102034] border border-[#26364a] text-xs text-[#ffb95f] font-semibold">
+            <Flame className="w-3.5 h-3.5" />
+            <span>{greenStreak}-Day Green Streak</span>
+          </div>
+
           <div className="hidden md:flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#102034] border border-[#26364a] text-xs">
             <span className="w-2 h-2 rounded-full bg-[#4edea3] animate-pulse" />
             <span>
@@ -609,16 +730,27 @@ export default function App() {
             })}
           </div>
 
-          <div className="p-3.5 rounded-xl bg-[#102034] border border-[#26364a]">
-            <div className="flex items-center justify-between text-[10px] uppercase tracking-wider mb-1">
-              <span className="text-[#86948a]">Access Tier</span>
-              <span className="text-[#4edea3] font-bold uppercase">{userRole}</span>
+          <div className="p-3.5 rounded-xl bg-[#102034] border border-[#26364a] space-y-2">
+            <div className="flex items-center justify-between text-[10px] uppercase tracking-wider">
+              <span className="text-[#86948a]">Eco-Badges</span>
+              <span className="text-[#9ddf2e] font-bold">
+                {earnedBadges.filter((b) => b.unlocked).length}/{earnedBadges.length}
+              </span>
             </div>
-            <p className="text-[11px] text-[#bbcabf]">
-              {userRole === 'admin'
-                ? 'Full campus telemetry, role promotion & audit deletion unlocked.'
-                : 'Personal telemetry logging, AI Coach & squad ranking active.'}
-            </p>
+            <div className="space-y-1.5">
+              {earnedBadges.map((b) => (
+                <div
+                  key={b.name}
+                  className={`text-[11px] px-2 py-1 rounded border ${b.unlocked
+                      ? 'bg-[#4edea3]/10 border-[#4edea3]/30 text-[#4edea3]'
+                      : 'bg-[#0b1c30] border-[#1b2b3f] text-[#86948a]'
+                    }`}
+                >
+                  {b.unlocked ? '✓ ' : '○ '}
+                  {b.name}
+                </div>
+              ))}
+            </div>
           </div>
         </aside>
 
@@ -801,6 +933,36 @@ export default function App() {
                     </div>
                   </div>
 
+                  {/* Campus Commute Route Preset & Live GPS */}
+                  <div className="p-3 rounded-lg bg-[#0b1c30] border border-[#26364a] space-y-2">
+                    <div className="flex items-center justify-between">
+                      <label className="flex items-center gap-1 text-[11px] font-semibold text-[#4edea3]">
+                        <MapPin className="w-3.5 h-3.5" /> Pune–Alandi Route Preset
+                      </label>
+                      <button
+                        type="button"
+                        onClick={handleUseLiveGps}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#4edea3]/15 hover:bg-[#4edea3]/25 text-[#4edea3] text-[10px] font-bold"
+                      >
+                        <Navigation className="w-3 h-3" /> Use Live GPS
+                      </button>
+                    </div>
+                    <select
+                      value={selectedRoute}
+                      onChange={(e) => handleRouteSelect(e.target.value)}
+                      className="w-full bg-[#102034] border border-[#26364a] rounded-lg px-2.5 py-1.5 text-xs text-white"
+                    >
+                      {CAMPUS_ROUTES.map((rt) => (
+                        <option key={rt.id} value={rt.id}>
+                          {rt.label}
+                        </option>
+                      ))}
+                    </select>
+                    {gpsStatus && (
+                      <p className="text-[10px] text-[#9ddf2e]">{gpsStatus}</p>
+                    )}
+                  </div>
+
                   <div className="grid grid-cols-2 gap-3">
                     <div>
                       <label className="flex items-center gap-1 text-[11px] text-[#bbcabf] mb-1">
@@ -826,7 +988,10 @@ export default function App() {
                         min="0"
                         step="0.5"
                         value={distanceKm}
-                        onChange={(e) => setDistanceKm(e.target.value)}
+                        onChange={(e) => {
+                          setSelectedRoute('custom');
+                          setDistanceKm(e.target.value);
+                        }}
                         className="w-full bg-[#0b1c30] border border-[#26364a] rounded-lg px-3 py-2 text-xs text-white"
                       />
                     </div>
@@ -1257,7 +1422,7 @@ export default function App() {
             </div>
           )}
 
-          {/* VIEW 4: ADMIN GOVERNANCE (Admin -> Users Hierarchy) */}
+          {/* VIEW 4: ADMIN GOVERNANCE (Admin -> Users Hierarchy + Budget + Outliers) */}
           {activeTab === 'admin' && userRole === 'admin' && (
             <div className="space-y-6">
               <div className="rounded-xl bg-[#0b1c30] border border-[#26364a] p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
@@ -1269,7 +1434,7 @@ export default function App() {
                     MITAOE Carbon Governance &amp; User Directory
                   </h2>
                   <p className="text-xs text-[#bbcabf] mt-1">
-                    Manage student/admin permissions, audit campus-wide activity logs, and export official EVS audit datasets.
+                    Manage student/admin permissions, track campus monthly carbon budget, audit flagged outliers, and export EVS datasets.
                   </p>
                 </div>
                 <button
@@ -1286,6 +1451,55 @@ export default function App() {
                   {adminMsg}
                 </div>
               )}
+
+              {/* Campus Monthly Carbon Budget & Outlier Alert Banner */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="rounded-xl bg-[#102034] border border-[#26364a] p-5 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-white">
+                      Campus Monthly Carbon Cap (kg CO₂e)
+                    </span>
+                    <input
+                      type="number"
+                      min="100"
+                      step="100"
+                      value={monthlyCarbonCap}
+                      onChange={(e) => handleUpdateMonthlyCap(e.target.value)}
+                      className="w-28 bg-[#0b1c30] border border-[#26364a] rounded px-2.5 py-1 text-xs text-[#4edea3] font-bold text-right"
+                    />
+                  </div>
+                  <div className="w-full h-2.5 bg-[#0b1c30] rounded-full overflow-hidden">
+                    <div
+                      className={`h-2.5 ${budgetUsedPct > 85 ? 'bg-[#ff6b6b]' : 'bg-[#4edea3]'
+                        }`}
+                      style={{ width: `${budgetUsedPct}%` }}
+                    />
+                  </div>
+                  <div className="flex justify-between text-[11px] text-[#bbcabf]">
+                    <span>
+                      Used: <strong className="text-white">{totalLoggedCo2.toFixed(1)} kg</strong>
+                    </span>
+                    <span>{budgetUsedPct}% of {monthlyCarbonCap} kg Cap</span>
+                  </div>
+                </div>
+
+                <div className="rounded-xl bg-[#102034] border border-[#26364a] p-5 flex flex-col justify-between">
+                  <div className="flex items-center justify-between">
+                    <span className="flex items-center gap-1.5 text-xs font-bold text-[#ffb95f]">
+                      <AlertTriangle className="w-4 h-4" />
+                      High-Emission Outlier Alerts (&gt; 25 kg/day)
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full bg-[#ffb95f]/15 text-[#ffb95f] text-xs font-bold">
+                      {flaggedOutliers.length} Flagged
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-[#bbcabf] mt-2">
+                    {flaggedOutliers.length === 0
+                      ? 'All logged campus entries are within normal daily bounds.'
+                      : `${flaggedOutliers.length} entry(s) exceed 25 kg CO₂e/day and are highlighted in red below for audit verification.`}
+                  </p>
+                </div>
+              </div>
 
               {/* Assign / Promote User Form */}
               <form
@@ -1406,34 +1620,44 @@ export default function App() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#1b2b3f]">
-                      {logs.map((row) => (
-                        <tr key={row.id}>
-                          <td className="py-2.5 pr-3 text-[#bbcabf]">
-                            {row.log_date}
-                          </td>
-                          <td className="py-2.5 pr-3 text-white">
-                            {row.user_email}
-                          </td>
-                          <td className="py-2.5 pr-3 text-[#bbcabf]">
-                            {row.squad_name || 'MITAOE SE-A'}
-                          </td>
-                          <td className="py-2.5 pr-3 text-[#bbcabf]">
-                            {row.transport_mode} ({row.distance_km} km)
-                          </td>
-                          <td className="py-2.5 pr-3 font-bold text-[#4edea3]">
-                            {Number(row.total_co2_kg).toFixed(2)}
-                          </td>
-                          <td className="py-2.5 text-right">
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteLog(row.id)}
-                              className="px-2 py-1 rounded bg-[#93000a]/40 hover:bg-[#93000a] text-[#ffb4ab] text-[11px]"
+                      {logs.map((row) => {
+                        const isOutlier = Number(row.total_co2_kg) > 25;
+                        return (
+                          <tr
+                            key={row.id}
+                            className={isOutlier ? 'bg-[#93000a]/20' : ''}
+                          >
+                            <td className="py-2.5 pr-3 text-[#bbcabf]">
+                              {row.log_date}
+                            </td>
+                            <td className="py-2.5 pr-3 text-white">
+                              {row.user_email}
+                            </td>
+                            <td className="py-2.5 pr-3 text-[#bbcabf]">
+                              {row.squad_name || 'MITAOE SE-A'}
+                            </td>
+                            <td className="py-2.5 pr-3 text-[#bbcabf]">
+                              {row.transport_mode} ({row.distance_km} km)
+                            </td>
+                            <td
+                              className={`py-2.5 pr-3 font-bold ${isOutlier ? 'text-[#ffb4ab]' : 'text-[#4edea3]'
+                                }`}
                             >
-                              Delete
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
+                              {Number(row.total_co2_kg).toFixed(2)}
+                              {isOutlier ? ' ⚠' : ''}
+                            </td>
+                            <td className="py-2.5 text-right">
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteLog(row.id)}
+                                className="px-2 py-1 rounded bg-[#93000a]/40 hover:bg-[#93000a] text-[#ffb4ab] text-[11px]"
+                              >
+                                Delete
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
