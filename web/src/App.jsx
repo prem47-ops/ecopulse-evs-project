@@ -37,6 +37,11 @@ import {
   Flame,
   AlertTriangle,
   Navigation,
+  Paperclip,
+  LifeBuoy,
+  FileText,
+  ExternalLink,
+  X,
 } from 'lucide-react';
 import { supabase } from './supabaseClient';
 import { calculateDailyFootprint, getRecommendations } from './carbonEngine';
@@ -107,11 +112,11 @@ function computeHaversineKm(lat1, lon1, lat2, lon2) {
     Math.sin(dLon / 2) *
     Math.sin(dLon / 2);
   const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-  return Math.max(0.5, Number((R * c * 1.22).toFixed(1))); // 1.22x road-winding factor
+  return Math.max(0.5, Number((R * c * 1.22).toFixed(1)));
 }
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState('dashboard'); // 'dashboard' | 'offsets' | 'squads' | 'admin'
+  const [activeTab, setActiveTab] = useState('dashboard'); // 'dashboard' | 'offsets' | 'squads' | 'support' | 'admin'
   const [session, setSession] = useState(null);
   const [userEmail, setUserEmail] = useState('');
   const [squadName, setSquadName] = useState('MITAOE SE-A');
@@ -128,7 +133,7 @@ export default function App() {
     return saved ? Number(saved) : 1500;
   });
 
-  // Activity Inputs & Route/GPS State
+  // Activity Inputs & Route/GPS/Document Upload State
   const [selectedRoute, setSelectedRoute] = useState('custom');
   const [gpsStatus, setGpsStatus] = useState('');
   const [transportMode, setTransportMode] = useState('walk_cycle');
@@ -136,6 +141,16 @@ export default function App() {
   const [electricityKwh, setElectricityKwh] = useState(0);
   const [dietType, setDietType] = useState('vegetarian');
   const [wasteKg, setWasteKg] = useState(0);
+  const [telemetryFile, setTelemetryFile] = useState(null);
+
+  // Enquiry & Support Ticket State
+  const [tickets, setTickets] = useState([]);
+  const [ticketCategory, setTicketCategory] = useState('Telemetry / Calculation Issue');
+  const [ticketSubject, setTicketSubject] = useState('');
+  const [ticketDesc, setTicketDesc] = useState('');
+  const [ticketFile, setTicketFile] = useState(null);
+  const [submittingTicket, setSubmittingTicket] = useState(false);
+  const [ticketMsg, setTicketMsg] = useState('');
 
   // Cloud Logs & UI State
   const [logs, setLogs] = useState([]);
@@ -154,7 +169,7 @@ export default function App() {
   const [chatMessages, setChatMessages] = useState([
     {
       role: 'assistant',
-      text: 'Welcome to EcoPulse Telemetry. Pick a Pune–Alandi commute route, use Live GPS, or describe your day—I will calculate your CO₂e, update your dashboard, and log it to Supabase.',
+      text: 'Welcome to EcoPulse Telemetry. Upload a utility bill/report, pick a Pune–Alandi route, or describe your day—I will calculate your CO₂e and log it to Supabase.',
     },
   ]);
   const [chatInput, setChatInput] = useState('');
@@ -197,6 +212,7 @@ export default function App() {
         checkUserRole(email);
       }
       fetchRealLogs();
+      fetchTickets();
     });
 
     const {
@@ -207,10 +223,27 @@ export default function App() {
       setUserEmail(email);
       checkUserRole(email);
       fetchRealLogs();
+      fetchTickets();
     });
 
     return () => subscription.unsubscribe();
   }, []);
+
+  async function uploadDocumentToStorage(file, folder) {
+    if (!file) return { url: null, name: null };
+    const safeName = `${Date.now()}_${file.name.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
+    const filePath = `${folder}/${safeName}`;
+    const { error } = await supabase.storage
+      .from('ecopulse-docs')
+      .upload(filePath, file, { upsert: true });
+
+    if (error) {
+      throw new Error('Storage upload failed: ' + error.message);
+    }
+
+    const { data } = supabase.storage.from('ecopulse-docs').getPublicUrl(filePath);
+    return { url: data?.publicUrl || null, name: file.name };
+  }
 
   async function checkUserRole(email) {
     const cleanEmail = (email || '').trim().toLowerCase();
@@ -248,6 +281,15 @@ export default function App() {
       .limit(100);
     if (!error && data) setLogs(data);
     setLoadingLogs(false);
+  }
+
+  async function fetchTickets() {
+    const { data, error } = await supabase
+      .from('support_tickets')
+      .select('*')
+      .order('created_at', { ascending: false })
+      .limit(100);
+    if (!error && data) setTickets(data);
   }
 
   function handleRouteSelect(routeId) {
@@ -295,33 +337,106 @@ export default function App() {
     setSaving(true);
     setStatusMsg('');
 
-    await supabase
-      .from('user_roles')
-      .upsert(
-        { email: activeEmail, assigned_squad: squadName },
-        { onConflict: 'email', ignoreDuplicates: true }
-      );
+    try {
+      let attachment = { url: null, name: null };
+      if (telemetryFile) {
+        attachment = await uploadDocumentToStorage(telemetryFile, 'telemetry-bills');
+      }
 
-    const { error } = await supabase.from('activity_logs').insert([
-      {
-        user_email: activeEmail,
-        squad_name: squadName,
-        transport_mode: transportMode,
-        distance_km: Number(distanceKm),
-        electricity_kwh: Number(electricityKwh),
-        diet_type: dietType,
-        waste_kg: Number(wasteKg),
-        total_co2_kg: stats.totalDaily,
-      },
-    ]);
+      await supabase
+        .from('user_roles')
+        .upsert(
+          { email: activeEmail, assigned_squad: squadName },
+          { onConflict: 'email', ignoreDuplicates: true }
+        );
 
+      const { error } = await supabase.from('activity_logs').insert([
+        {
+          user_email: activeEmail,
+          squad_name: squadName,
+          transport_mode: transportMode,
+          distance_km: Number(distanceKm),
+          electricity_kwh: Number(electricityKwh),
+          diet_type: dietType,
+          waste_kg: Number(wasteKg),
+          total_co2_kg: stats.totalDaily,
+          attachment_url: attachment.url,
+          attachment_name: attachment.name,
+        },
+      ]);
+
+      if (error) {
+        setStatusMsg('Error: ' + error.message);
+      } else {
+        setStatusMsg(
+          attachment.name
+            ? `Synced with attached document (${attachment.name})!`
+            : 'Synced to Supabase Telemetry!'
+        );
+        setTelemetryFile(null);
+        checkUserRole(activeEmail);
+        fetchRealLogs();
+      }
+    } catch (err) {
+      setStatusMsg(err.message);
+    }
     setSaving(false);
-    if (error) {
-      setStatusMsg('Error: ' + error.message);
-    } else {
-      setStatusMsg('Synced to Supabase Telemetry!');
-      checkUserRole(activeEmail);
-      fetchRealLogs();
+  }
+
+  async function handleCreateTicket(e) {
+    e.preventDefault();
+    const activeEmail = (session?.user?.email || userEmail).trim().toLowerCase();
+    if (!activeEmail) {
+      setTicketMsg('Please sign in or enter your email before raising a ticket.');
+      return;
+    }
+    if (!ticketSubject.trim() || !ticketDesc.trim()) return;
+
+    setSubmittingTicket(true);
+    setTicketMsg('');
+
+    try {
+      let attachment = { url: null, name: null };
+      if (ticketFile) {
+        attachment = await uploadDocumentToStorage(ticketFile, 'support-tickets');
+      }
+
+      const { error } = await supabase.from('support_tickets').insert([
+        {
+          user_email: activeEmail,
+          squad_name: squadName,
+          category: ticketCategory,
+          subject: ticketSubject.trim(),
+          description: ticketDesc.trim(),
+          attachment_url: attachment.url,
+          attachment_name: attachment.name,
+          status: 'open',
+        },
+      ]);
+
+      if (error) {
+        setTicketMsg('Error raising ticket: ' + error.message);
+      } else {
+        setTicketMsg('Enquiry / Issue ticket submitted successfully!');
+        setTicketSubject('');
+        setTicketDesc('');
+        setTicketFile(null);
+        fetchTickets();
+      }
+    } catch (err) {
+      setTicketMsg(err.message);
+    }
+    setSubmittingTicket(false);
+  }
+
+  async function handleUpdateTicketStatus(ticketId, nextStatus, adminNote = '') {
+    const { error } = await supabase
+      .from('support_tickets')
+      .update({ status: nextStatus, admin_note: adminNote })
+      .eq('id', ticketId);
+    if (!error) {
+      setAdminMsg(`Ticket #${ticketId} updated to ${nextStatus.toUpperCase()}.`);
+      fetchTickets();
     }
   }
 
@@ -384,6 +499,7 @@ export default function App() {
       'Diet',
       'Waste (kg)',
       'Total CO2e (kg)',
+      'Document URL',
       'Outlier Flag',
     ];
     const rows = logs.map((r) => [
@@ -397,6 +513,7 @@ export default function App() {
       r.diet_type,
       r.waste_kg,
       r.total_co2_kg,
+      r.attachment_url || 'None',
       Number(r.total_co2_kg) > 25 ? 'HIGH_OUTLIER' : 'NORMAL',
     ]);
     const csvContent =
@@ -538,14 +655,17 @@ export default function App() {
     URL.revokeObjectURL(url);
   }
 
-  // Personal vs. Campus-Wide Log Filtering
+  // Personal vs. Campus-Wide Filtering
   const activeEmailLower = (session?.user?.email || userEmail).trim().toLowerCase();
   const personalLogs = logs.filter(
     (r) => (r.user_email || '').toLowerCase() === activeEmailLower
   );
   const visibleUserLogs = userRole === 'admin' ? logs : personalLogs;
+  const visibleTickets =
+    userRole === 'admin'
+      ? tickets
+      : tickets.filter((t) => (t.user_email || '').toLowerCase() === activeEmailLower);
 
-  // Low-Carbon Streak Calculation (consecutive logs <= 3.30 kg CO2e)
   let greenStreak = 0;
   for (const entry of personalLogs) {
     if (Number(entry.total_co2_kg) <= 3.3) {
@@ -559,23 +679,19 @@ export default function App() {
     {
       name: 'First Telemetry Sync',
       unlocked: personalLogs.length >= 1,
-      desc: 'Logged at least 1 verified entry',
     },
     {
       name: '3-Day UN Target Streak',
       unlocked: greenStreak >= 3,
-      desc: '3 consecutive logs ≤ 3.30 kg CO₂e',
     },
     {
       name: 'Zero-Motorized Commuter',
       unlocked: personalLogs.some(
         (l) => l.transport_mode === 'walk_cycle' || l.transport_mode === 'metro_bus'
       ),
-      desc: 'Used cycle, walk, or PMPML transit',
     },
   ];
 
-  // Admin Campus Carbon Budget & Outlier Detection
   const budgetUsedPct = Math.min(
     100,
     Math.round((totalLoggedCo2 / monthlyCarbonCap) * 100)
@@ -638,6 +754,7 @@ export default function App() {
     { id: 'dashboard', label: 'Dashboard & AI Coach', icon: LayoutGrid },
     { id: 'offsets', label: 'Climate Offsets Hub', icon: Leaf },
     { id: 'squads', label: 'MITAOE Squads', icon: Users },
+    { id: 'support', label: 'Enquiry & Support', icon: LifeBuoy },
     ...(userRole === 'admin'
       ? [{ id: 'admin', label: 'Admin Governance', icon: ShieldCheck }]
       : []),
@@ -1045,13 +1162,51 @@ export default function App() {
                     </select>
                   </div>
 
+                  {/* Upload Bill / Report / Supporting Document */}
+                  <div className="p-3 rounded-lg bg-[#0b1c30] border border-dashed border-[#4edea3]/40 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 overflow-hidden">
+                      <Paperclip className="w-4 h-4 text-[#4edea3] shrink-0" />
+                      <div className="truncate">
+                        <p className="text-[11px] font-semibold text-white truncate">
+                          {telemetryFile
+                            ? telemetryFile.name
+                            : 'Attach Bill, Report, or Fuel Receipt'}
+                        </p>
+                        <p className="text-[10px] text-[#86948a]">
+                          PDF, JPG, PNG, DOCX (Max 10MB)
+                        </p>
+                      </div>
+                    </div>
+                    {telemetryFile ? (
+                      <button
+                        type="button"
+                        onClick={() => setTelemetryFile(null)}
+                        className="p-1 text-[#ffb4ab] hover:bg-[#1b2b3f] rounded"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    ) : (
+                      <label className="cursor-pointer px-2.5 py-1.5 rounded-lg bg-[#4edea3]/15 hover:bg-[#4edea3]/25 text-[#4edea3] text-[11px] font-bold shrink-0">
+                        Browse File
+                        <input
+                          type="file"
+                          accept=".pdf,.png,.jpg,.jpeg,.doc,.docx,.csv"
+                          className="hidden"
+                          onChange={(e) =>
+                            setTelemetryFile(e.target.files?.[0] || null)
+                          }
+                        />
+                      </label>
+                    )}
+                  </div>
+
                   <button
                     type="submit"
                     disabled={saving}
                     className="w-full py-2.5 rounded-lg bg-[#4edea3] hover:bg-[#6ffbbe] text-[#003824] font-bold text-xs flex items-center justify-center gap-2 shadow-[0_0_16px_rgba(78,222,163,0.25)] transition"
                   >
                     <CloudUpload className="w-4 h-4" />
-                    {saving ? 'Syncing...' : 'Save Telemetry to Cloud'}
+                    {saving ? 'Uploading & Syncing...' : 'Save Telemetry & Document'}
                   </button>
 
                   {statusMsg && (
@@ -1246,6 +1401,44 @@ export default function App() {
                     ))}
                   </div>
                 </div>
+
+                {/* Recent Attached Bills & Reports Vault */}
+                <div className="rounded-xl bg-[#102034] border border-[#26364a] p-5 space-y-3">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-[#bbcabf] flex items-center gap-2">
+                    <FileText className="w-4 h-4 text-[#4edea3]" />
+                    Uploaded Bills, Reports &amp; Verification Vault
+                  </h3>
+                  {visibleUserLogs.filter((l) => l.attachment_url).length === 0 ? (
+                    <p className="text-xs text-[#86948a]">
+                      No supporting bills or reports uploaded yet. Attach a PDF or photo in the logger on the left.
+                    </p>
+                  ) : (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                      {visibleUserLogs
+                        .filter((l) => l.attachment_url)
+                        .slice(0, 6)
+                        .map((item) => (
+                          <a
+                            key={item.id}
+                            href={item.attachment_url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="flex items-center justify-between p-2.5 rounded-lg bg-[#0b1c30] border border-[#26364a] hover:border-[#4edea3] text-xs transition"
+                          >
+                            <div className="truncate pr-2">
+                              <p className="font-semibold text-white truncate">
+                                {item.attachment_name || 'Attached Document'}
+                              </p>
+                              <p className="text-[10px] text-[#86948a]">
+                                {item.log_date} • {Number(item.total_co2_kg).toFixed(2)} kg CO₂e
+                              </p>
+                            </div>
+                            <ExternalLink className="w-3.5 h-3.5 text-[#4edea3] shrink-0" />
+                          </a>
+                        ))}
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
           )}
@@ -1422,7 +1615,250 @@ export default function App() {
             </div>
           )}
 
-          {/* VIEW 4: ADMIN GOVERNANCE (Admin -> Users Hierarchy + Budget + Outliers) */}
+          {/* VIEW 4: ENQUIRY & SUPPORT TICKET DESK */}
+          {activeTab === 'support' && (
+            <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
+              <div className="xl:col-span-5">
+                <form
+                  onSubmit={handleCreateTicket}
+                  className="rounded-xl bg-[#102034] border border-[#26364a] p-5 space-y-4"
+                >
+                  <div className="border-b border-[#1b2b3f] pb-3">
+                    <span className="text-[10px] uppercase tracking-widest text-[#4edea3] font-bold">
+                      Helpdesk &amp; Field Issue Reporting
+                    </span>
+                    <h2 className="text-base font-bold text-white mt-0.5">
+                      Raise an Enquiry or Problem Ticket
+                    </h2>
+                    <p className="text-[11px] text-[#bbcabf] mt-1">
+                      Report emission factor queries, campus environmental issues, or upload supporting bills/photos for Admin review.
+                    </p>
+                  </div>
+
+                  {!session && (
+                    <div>
+                      <label className="block text-[11px] text-[#bbcabf] mb-1">
+                        Your Email
+                      </label>
+                      <input
+                        type="email"
+                        required
+                        placeholder="you@mitaoe.ac.in"
+                        value={userEmail}
+                        onChange={(e) => setUserEmail(e.target.value)}
+                        className="w-full bg-[#0b1c30] border border-[#26364a] rounded-lg px-3 py-2 text-xs text-white"
+                      />
+                    </div>
+                  )}
+
+                  <div>
+                    <label className="block text-[11px] text-[#bbcabf] mb-1">
+                      Issue / Enquiry Category
+                    </label>
+                    <select
+                      value={ticketCategory}
+                      onChange={(e) => setTicketCategory(e.target.value)}
+                      className="w-full bg-[#0b1c30] border border-[#26364a] rounded-lg px-3 py-2 text-xs text-white"
+                    >
+                      <option value="Telemetry / Calculation Issue">
+                        Telemetry / Calculation Issue
+                      </option>
+                      <option value="Bill / Audit Verification Request">
+                        Bill / Audit Verification Request
+                      </option>
+                      <option value="Campus Environmental Complaint">
+                        Campus Environmental Complaint (Waste / Dust / Energy)
+                      </option>
+                      <option value="General EVS Project Enquiry">
+                        General EVS Project Enquiry
+                      </option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] text-[#bbcabf] mb-1">
+                      Subject
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="e.g., MSEDCL hostel meter reading verification"
+                      value={ticketSubject}
+                      onChange={(e) => setTicketSubject(e.target.value)}
+                      className="w-full bg-[#0b1c30] border border-[#26364a] rounded-lg px-3 py-2 text-xs text-white"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] text-[#bbcabf] mb-1">
+                      Problem Description
+                    </label>
+                    <textarea
+                      rows="4"
+                      required
+                      placeholder="Describe the problem, location, or enquiry in detail..."
+                      value={ticketDesc}
+                      onChange={(e) => setTicketDesc(e.target.value)}
+                      className="w-full bg-[#0b1c30] border border-[#26364a] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-[#4edea3]"
+                    />
+                  </div>
+
+                  {/* Ticket Evidence / Document Attachment */}
+                  <div className="p-3 rounded-lg bg-[#0b1c30] border border-dashed border-[#4edea3]/40 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 overflow-hidden">
+                      <Paperclip className="w-4 h-4 text-[#4edea3] shrink-0" />
+                      <div className="truncate">
+                        <p className="text-[11px] font-semibold text-white truncate">
+                          {ticketFile
+                            ? ticketFile.name
+                            : 'Attach Screenshot, Report, or Bill'}
+                        </p>
+                        <p className="text-[10px] text-[#86948a]">
+                          Optional supporting evidence (PDF, Image, Doc)
+                        </p>
+                      </div>
+                    </div>
+                    {ticketFile ? (
+                      <button
+                        type="button"
+                        onClick={() => setTicketFile(null)}
+                        className="p-1 text-[#ffb4ab] hover:bg-[#1b2b3f] rounded"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    ) : (
+                      <label className="cursor-pointer px-2.5 py-1.5 rounded-lg bg-[#4edea3]/15 hover:bg-[#4edea3]/25 text-[#4edea3] text-[11px] font-bold shrink-0">
+                        Attach File
+                        <input
+                          type="file"
+                          accept=".pdf,.png,.jpg,.jpeg,.doc,.docx,.csv"
+                          className="hidden"
+                          onChange={(e) =>
+                            setTicketFile(e.target.files?.[0] || null)
+                          }
+                        />
+                      </label>
+                    )}
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={submittingTicket}
+                    className="w-full py-2.5 rounded-lg bg-[#4edea3] hover:bg-[#6ffbbe] text-[#003824] font-bold text-xs flex items-center justify-center gap-2 transition"
+                  >
+                    <LifeBuoy className="w-4 h-4" />
+                    {submittingTicket ? 'Submitting Ticket...' : 'Submit Ticket'}
+                  </button>
+
+                  {ticketMsg && (
+                    <p className="text-xs text-[#4edea3]">{ticketMsg}</p>
+                  )}
+                </form>
+              </div>
+
+              {/* Ticket Tracker List */}
+              <div className="xl:col-span-7 rounded-xl bg-[#102034] border border-[#26364a] p-5 space-y-4">
+                <div className="flex items-center justify-between border-b border-[#1b2b3f] pb-3">
+                  <div>
+                    <h3 className="text-base font-bold text-white">
+                      {userRole === 'admin'
+                        ? `All Campus Enquiries & Tickets (${visibleTickets.length})`
+                        : `Your Raised Tickets (${visibleTickets.length})`}
+                    </h3>
+                    <p className="text-[11px] text-[#86948a]">
+                      Real-time resolution tracking between Students and MITAOE Admins
+                    </p>
+                  </div>
+                </div>
+
+                {visibleTickets.length === 0 ? (
+                  <p className="text-xs text-[#86948a] py-8 text-center">
+                    No tickets raised yet. Use the form on the left to submit an enquiry or attach a document.
+                  </p>
+                ) : (
+                  <div className="space-y-3">
+                    {visibleTickets.map((tk) => (
+                      <div
+                        key={tk.id}
+                        className="p-4 rounded-xl bg-[#0b1c30] border border-[#26364a] space-y-2.5"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-[#1b2b3f] text-[#4edea3]">
+                              #{tk.id} • {tk.category}
+                            </span>
+                            <span className="text-[11px] text-[#86948a]">
+                              {tk.user_email}
+                            </span>
+                          </div>
+                          <span
+                            className={`text-[10px] font-bold uppercase px-2.5 py-0.5 rounded-full ${tk.status === 'resolved'
+                                ? 'bg-[#4edea3]/20 text-[#4edea3]'
+                                : tk.status === 'in_progress'
+                                  ? 'bg-[#ffb95f]/20 text-[#ffb95f]'
+                                  : 'bg-[#ff6b6b]/20 text-[#ffb4ab]'
+                              }`}
+                          >
+                            {tk.status.replace('_', ' ')}
+                          </span>
+                        </div>
+
+                        <h4 className="text-sm font-bold text-white">
+                          {tk.subject}
+                        </h4>
+                        <p className="text-xs text-[#bbcabf] leading-relaxed">
+                          {tk.description}
+                        </p>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#1b2b3f]">
+                          {tk.attachment_url ? (
+                            <a
+                              href={tk.attachment_url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1.5 text-[11px] text-[#4edea3] hover:underline"
+                            >
+                              <Paperclip className="w-3.5 h-3.5" />
+                              {tk.attachment_name || 'View Attached Document'}
+                            </a>
+                          ) : (
+                            <span className="text-[10px] text-[#86948a]">
+                              No file attached
+                            </span>
+                          )}
+
+                          {userRole === 'admin' && (
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleUpdateTicketStatus(tk.id, 'in_progress')
+                                }
+                                className="px-2.5 py-1 rounded bg-[#1b2b3f] hover:bg-[#26364a] text-[10px] text-[#ffb95f] font-bold"
+                              >
+                                Mark In-Progress
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleUpdateTicketStatus(tk.id, 'resolved')
+                                }
+                                className="px-2.5 py-1 rounded bg-[#4edea3]/20 hover:bg-[#4edea3]/30 text-[10px] text-[#4edea3] font-bold"
+                              >
+                                Resolve Ticket
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* VIEW 5: ADMIN GOVERNANCE (Admin -> Users Hierarchy + Budget + Outliers) */}
           {activeTab === 'admin' && userRole === 'admin' && (
             <div className="space-y-6">
               <div className="rounded-xl bg-[#0b1c30] border border-[#26364a] p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
@@ -1434,7 +1870,7 @@ export default function App() {
                     MITAOE Carbon Governance &amp; User Directory
                   </h2>
                   <p className="text-xs text-[#bbcabf] mt-1">
-                    Manage student/admin permissions, track campus monthly carbon budget, audit flagged outliers, and export EVS datasets.
+                    Manage student/admin permissions, track campus monthly carbon budget, audit attached bills, and export EVS datasets.
                   </p>
                 </div>
                 <button
@@ -1613,9 +2049,9 @@ export default function App() {
                       <tr>
                         <th className="py-2 pr-3">Date</th>
                         <th className="py-2 pr-3">User</th>
-                        <th className="py-2 pr-3">Squad</th>
                         <th className="py-2 pr-3">Mode</th>
                         <th className="py-2 pr-3">CO₂e (kg)</th>
+                        <th className="py-2 pr-3">Bill / Proof</th>
                         <th className="py-2 text-right">Audit</th>
                       </tr>
                     </thead>
@@ -1634,9 +2070,6 @@ export default function App() {
                               {row.user_email}
                             </td>
                             <td className="py-2.5 pr-3 text-[#bbcabf]">
-                              {row.squad_name || 'MITAOE SE-A'}
-                            </td>
-                            <td className="py-2.5 pr-3 text-[#bbcabf]">
                               {row.transport_mode} ({row.distance_km} km)
                             </td>
                             <td
@@ -1645,6 +2078,21 @@ export default function App() {
                             >
                               {Number(row.total_co2_kg).toFixed(2)}
                               {isOutlier ? ' ⚠' : ''}
+                            </td>
+                            <td className="py-2.5 pr-3">
+                              {row.attachment_url ? (
+                                <a
+                                  href={row.attachment_url}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="inline-flex items-center gap-1 text-[#4edea3] hover:underline"
+                                >
+                                  <Paperclip className="w-3 h-3" />
+                                  {row.attachment_name || 'View'}
+                                </a>
+                              ) : (
+                                <span className="text-[#86948a]">—</span>
+                              )}
                             </td>
                             <td className="py-2.5 text-right">
                               <button
