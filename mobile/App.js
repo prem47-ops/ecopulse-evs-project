@@ -14,8 +14,8 @@ import { Sprout, CloudUpload, CheckCircle2, RefreshCw, Send, Bot } from 'lucide-
 import { supabase } from './supabaseClient';
 import { calculateDailyFootprint } from './carbonEngine';
 
-// Replace with your live Vercel URL (e.g., https://ecopulse-evs-project.vercel.app)
-const VERCEL_API_URL = 'https://ecopulse-evs-project.vercel.app/api/eco-coach';
+// Replace with your live Vercel URL (e.g., https://ecopulse-evs-project.vercel.app/api/eco-coach)
+const VERCEL_API_URL = 'https://YOUR_VERCEL_DOMAIN.vercel.app/api/eco-coach';
 
 const TRANSPORT_OPTIONS = [
   { id: 'walk_cycle', label: 'Walk / Cycle' },
@@ -43,11 +43,10 @@ export default function App() {
   const [saving, setSaving] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
 
-  // Conversational AI Chat State
   const [chatMessages, setChatMessages] = useState([
     {
       role: 'assistant',
-      text: 'Hi! Ask me anything about your carbon footprint or how to cut your emissions.',
+      text: 'Hi! Describe your daily commute, electricity, or meals—I will calculate and log your footprint to Supabase.',
     },
   ]);
   const [chatInput, setChatInput] = useState('');
@@ -188,19 +187,19 @@ export default function App() {
 
   return (
     <SafeAreaView style={styles.container}>
-      <StatusBar barStyle="light-content" backgroundColor="#064e3b" />
+      <StatusBar barStyle="light-content" backgroundColor="#031427" />
       <View style={styles.header}>
         <View style={styles.headerLeft}>
           <View style={styles.logoBox}>
-            <Sprout size={24} color="#022c22" />
+            <Sprout size={22} color="#003824" />
           </View>
           <View>
             <Text style={styles.title}>EcoPulse Mobile</Text>
-            <Text style={styles.subtitle}>EVS Project • Live Cloud & AI</Text>
+            <Text style={styles.subtitle}>MITAOE EVS • Live Cloud & AI</Text>
           </View>
         </View>
         <TouchableOpacity onPress={fetchLogs} style={styles.refreshBtn}>
-          <RefreshCw size={18} color="#a7f3d0" />
+          <RefreshCw size={18} color="#4edea3" />
         </TouchableOpacity>
       </View>
 
@@ -211,17 +210,16 @@ export default function App() {
             <Text style={styles.kpiValue}>{stats.totalDaily.toFixed(2)} kg</Text>
             <Text style={styles.kpiSub}>Top: {stats.topDriver.name}</Text>
           </View>
-          <View style={[styles.kpiCard, styles.kpiCardDark]}>
-            <Text style={[styles.kpiLabel, { color: '#6ee7b7' }]}>MONTHLY EST.</Text>
-            <Text style={[styles.kpiValue, { color: '#ffffff' }]}>{stats.monthlyEstimate.toFixed(1)} kg</Text>
-            <Text style={[styles.kpiSub, { color: '#a7f3d0' }]}>Offset: {stats.treesNeeded} trees/yr</Text>
+          <View style={[styles.kpiCard, styles.kpiCardHighlight]}>
+            <Text style={styles.kpiLabel}>MONTHLY EST.</Text>
+            <Text style={[styles.kpiValue, { color: '#9ddf2e' }]}>{stats.monthlyEstimate.toFixed(1)} kg</Text>
+            <Text style={styles.kpiSub}>Offset: {stats.treesNeeded} trees/yr</Text>
           </View>
         </View>
 
-        {/* Talk to EcoPulse AI Chat Card */}
         <View style={styles.card}>
           <View style={styles.chatHeaderRow}>
-            <Bot size={18} color="#064e3b" />
+            <Bot size={18} color="#4edea3" />
             <Text style={styles.sectionTitle}>Talk to EcoPulse AI</Text>
           </View>
 
@@ -252,8 +250,8 @@ export default function App() {
           <View style={styles.chatInputRow}>
             <TextInput
               style={[styles.input, { flex: 1 }]}
-              placeholder="Ask AI anything..."
-              placeholderTextColor="#94a3b8"
+              placeholder="Ask AI or log your day..."
+              placeholderTextColor="#86948a"
               value={chatInput}
               onChangeText={setChatInput}
             />
@@ -262,12 +260,11 @@ export default function App() {
               onPress={handleSendChat}
               disabled={chatLoading}
             >
-              <Send size={18} color="#ffffff" />
+              <Send size={18} color="#003824" />
             </TouchableOpacity>
           </View>
         </View>
 
-        {/* Real Consumption Logger Card */}
         <View style={styles.card}>
           <Text style={styles.sectionTitle}>Log Real Daily Activity</Text>
 
@@ -275,7 +272,7 @@ export default function App() {
           <TextInput
             style={styles.input}
             placeholder="you@gmail.com"
-            placeholderTextColor="#94a3b8"
+            placeholderTextColor="#86948a"
             keyboardType="email-address"
             autoCapitalize="none"
             value={userEmail}
@@ -346,7 +343,7 @@ export default function App() {
             onPress={handleSaveLog}
             disabled={saving}
           >
-            <CloudUpload size={18} color="#ffffff" />
+            <CloudUpload size={18} color="#003824" />
             <Text style={styles.submitText}>
               {saving ? 'Syncing to Cloud...' : 'Save Real Log to Supabase'}
             </Text>
@@ -354,7 +351,7 @@ export default function App() {
 
           {statusMsg ? (
             <View style={styles.statusRow}>
-              <CheckCircle2 size={15} color="#059669" />
+              <CheckCircle2 size={15} color="#4edea3" />
               <Text style={styles.statusText}>{statusMsg}</Text>
             </View>
           ) : null}
@@ -363,7 +360,7 @@ export default function App() {
         <View style={styles.card}>
           <Text style={styles.sectionTitle}>Recent Real Cloud Logs ({logs.length})</Text>
           {loadingLogs ? (
-            <ActivityIndicator color="#064e3b" />
+            <ActivityIndicator color="#4edea3" />
           ) : logs.length === 0 ? (
             <Text style={styles.emptyText}>No logs in Supabase yet. Save your first entry above.</Text>
           ) : (
@@ -384,96 +381,98 @@ export default function App() {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#f8fafc' },
+  container: { flex: 1, backgroundColor: '#031427' },
   header: {
-    backgroundColor: '#064e3b',
+    backgroundColor: '#0b1c30',
     paddingHorizontal: 18,
-    paddingVertical: 16,
+    paddingVertical: 14,
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    borderBottomWidth: 1,
+    borderBottomColor: '#26364a',
   },
   headerLeft: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   logoBox: {
-    width: 40,
-    height: 40,
-    borderRadius: 12,
-    backgroundColor: '#34d399',
+    width: 38,
+    height: 38,
+    borderRadius: 10,
+    backgroundColor: '#4edea3',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  title: { color: '#ffffff', fontSize: 19, fontWeight: '800' },
-  subtitle: { color: '#a7f3d0', fontSize: 11 },
-  refreshBtn: { padding: 8, backgroundColor: '#065f46', borderRadius: 10 },
+  title: { color: '#4edea3', fontSize: 18, fontWeight: '800' },
+  subtitle: { color: '#bbcabf', fontSize: 11 },
+  refreshBtn: { padding: 8, backgroundColor: '#102034', borderRadius: 10, borderWidth: 1, borderColor: '#26364a' },
   scrollContent: { padding: 16, gap: 14 },
   kpiRow: { flexDirection: 'row', gap: 12 },
   kpiCard: {
     flex: 1,
-    backgroundColor: '#ffffff',
-    borderRadius: 16,
+    backgroundColor: '#102034',
+    borderRadius: 14,
     padding: 14,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: '#26364a',
   },
-  kpiCardDark: { backgroundColor: '#064e3b', borderColor: '#064e3b' },
-  kpiLabel: { fontSize: 10, fontWeight: '700', color: '#64748b' },
-  kpiValue: { fontSize: 22, fontWeight: '800', color: '#064e3b', marginTop: 4 },
-  kpiSub: { fontSize: 11, color: '#64748b', marginTop: 4 },
+  kpiCardHighlight: { borderColor: '#4edea3' },
+  kpiLabel: { fontSize: 10, fontWeight: '700', color: '#86948a' },
+  kpiValue: { fontSize: 22, fontWeight: '800', color: '#4edea3', marginTop: 4 },
+  kpiSub: { fontSize: 11, color: '#bbcabf', marginTop: 4 },
   card: {
-    backgroundColor: '#ffffff',
-    borderRadius: 16,
+    backgroundColor: '#102034',
+    borderRadius: 14,
     padding: 16,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: '#26364a',
     gap: 10,
   },
   chatHeaderRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   chatBox: {
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#031427',
     borderRadius: 12,
     padding: 10,
     gap: 8,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: '#26364a',
   },
   bubble: { maxWidth: '85%', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 12 },
-  userBubble: { alignSelf: 'flex-end', backgroundColor: '#064e3b' },
-  aiBubble: { alignSelf: 'flex-start', backgroundColor: '#ffffff', borderWidth: 1, borderColor: '#e2e8f0' },
+  userBubble: { alignSelf: 'flex-end', backgroundColor: '#4edea3' },
+  aiBubble: { alignSelf: 'flex-start', backgroundColor: '#102034', borderWidth: 1, borderColor: '#26364a' },
   bubbleText: { fontSize: 12, lineHeight: 17 },
-  userBubbleText: { color: '#ffffff' },
-  aiBubbleText: { color: '#1e293b' },
-  typingText: { fontSize: 11, color: '#64748b', fontStyle: 'italic' },
+  userBubbleText: { color: '#003824', fontWeight: '600' },
+  aiBubbleText: { color: '#d3e4fe' },
+  typingText: { fontSize: 11, color: '#4edea3', fontStyle: 'italic' },
   chatInputRow: { flexDirection: 'row', gap: 8, alignItems: 'center' },
-  sendBtn: { backgroundColor: '#064e3b', padding: 11, borderRadius: 10 },
-  sectionTitle: { fontSize: 15, fontWeight: '700', color: '#0f172a' },
-  inputLabel: { fontSize: 12, fontWeight: '600', color: '#475569' },
+  sendBtn: { backgroundColor: '#4edea3', padding: 11, borderRadius: 10 },
+  sectionTitle: { fontSize: 15, fontWeight: '700', color: '#ffffff' },
+  inputLabel: { fontSize: 12, fontWeight: '600', color: '#bbcabf' },
   input: {
-    backgroundColor: '#f1f5f9',
+    backgroundColor: '#0b1c30',
     borderWidth: 1,
-    borderColor: '#cbd5e1',
+    borderColor: '#26364a',
     borderRadius: 10,
     paddingHorizontal: 12,
     paddingVertical: 9,
     fontSize: 14,
-    color: '#0f172a',
+    color: '#ffffff',
   },
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   chip: {
     paddingHorizontal: 11,
     paddingVertical: 7,
     borderRadius: 10,
-    backgroundColor: '#f1f5f9',
+    backgroundColor: '#0b1c30',
     borderWidth: 1,
-    borderColor: '#cbd5e1',
+    borderColor: '#26364a',
   },
-  chipActive: { backgroundColor: '#064e3b', borderColor: '#064e3b' },
-  chipText: { fontSize: 12, fontWeight: '600', color: '#334155' },
-  chipTextActive: { color: '#ffffff' },
+  chipActive: { backgroundColor: '#4edea3', borderColor: '#4edea3' },
+  chipText: { fontSize: 12, fontWeight: '600', color: '#bbcabf' },
+  chipTextActive: { color: '#003824', fontWeight: '700' },
   twoCol: { flexDirection: 'row', gap: 10 },
   col: { flex: 1, gap: 6 },
   submitBtn: {
     marginTop: 6,
-    backgroundColor: '#064e3b',
+    backgroundColor: '#4edea3',
     borderRadius: 12,
     paddingVertical: 13,
     flexDirection: 'row',
@@ -481,19 +480,19 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
   },
-  submitText: { color: '#ffffff', fontWeight: '700', fontSize: 14 },
+  submitText: { color: '#003824', fontWeight: '800', fontSize: 14 },
   statusRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 2 },
-  statusText: { fontSize: 12, fontWeight: '600', color: '#059669' },
-  emptyText: { fontSize: 12, color: '#94a3b8' },
+  statusText: { fontSize: 12, fontWeight: '600', color: '#4edea3' },
+  emptyText: { fontSize: 12, color: '#86948a' },
   logRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     paddingVertical: 8,
     borderTopWidth: 1,
-    borderTopColor: '#f1f5f9',
+    borderTopColor: '#1b2b3f',
   },
-  logDate: { fontSize: 12, fontWeight: '700', color: '#1e293b' },
-  logMeta: { fontSize: 11, color: '#64748b' },
-  logTotal: { fontSize: 14, fontWeight: '800', color: '#064e3b' },
+  logDate: { fontSize: 12, fontWeight: '700', color: '#ffffff' },
+  logMeta: { fontSize: 11, color: '#bbcabf' },
+  logTotal: { fontSize: 14, fontWeight: '800', color: '#4edea3' },
 });

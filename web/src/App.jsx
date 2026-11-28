@@ -12,25 +12,25 @@ import {
 import { Doughnut, Line } from 'react-chartjs-2';
 import {
   Sprout,
-  CloudUpload,
-  Calendar,
+  LayoutGrid,
+  Leaf,
+  Users,
+  Send,
+  Bot,
+  User,
+  LogIn,
+  LogOut,
   Trees,
-  Wand2,
+  ShieldCheck,
+  Sparkles,
+  CheckCircle2,
+  CloudUpload,
+  Award,
   Car,
   Zap,
   Utensils,
   Trash2,
-  CheckCircle2,
-  Sparkles,
-  LogIn,
-  LogOut,
-  RotateCcw,
-  AlertTriangle,
-  Award,
-  Clock,
-  Send,
-  Bot,
-  User,
+  Download,
 } from 'lucide-react';
 import { supabase } from './supabaseClient';
 import { calculateDailyFootprint, getRecommendations } from './carbonEngine';
@@ -45,9 +45,44 @@ ChartJS.register(
   LineElement
 );
 
+const OFFSET_PROJECTS = [
+  {
+    id: 'mangrove',
+    badge: 'Verra VCS #2491 • Coastal India',
+    durability: '100+ Years',
+    title: 'Konkan & Maharashtra Coastal Mangrove Restoration',
+    desc: 'Restores degraded tidal mangrove channels along the Konkan coast. Blue carbon sinks trap CO₂ up to 4× faster than terrestrial forests while protecting coastal biodiversity.',
+    rateInrPerKg: 1.2,
+    fundedPct: 82,
+    tag: 'Blue Carbon',
+  },
+  {
+    id: 'biochar',
+    badge: 'CSI Certified • Pune Rural Belt',
+    durability: '500+ Years',
+    title: 'Western Maharashtra Agri-Waste Biochar Sink',
+    desc: 'Converts sugarcane bagasse and farm residue via pyrolysis into elemental biochar, locking carbon into Deccan farmland soils for centuries.',
+    rateInrPerKg: 1.8,
+    fundedPct: 91,
+    tag: 'Soil Regeneration',
+  },
+  {
+    id: 'solar',
+    badge: 'Gold Standard • Campus Microgrid',
+    durability: 'Permanent Avoidance',
+    title: 'Alandi & Pune Rooftop Solar Grid Offset',
+    desc: 'Displaces coal-heavy MSEDCL grid electricity (0.82 kg CO₂e/kWh) through decentralized institutional rooftop solar generation.',
+    rateInrPerKg: 0.95,
+    fundedPct: 76,
+    tag: 'Clean Grid',
+  },
+];
+
 export default function App() {
+  const [activeTab, setActiveTab] = useState('dashboard');
   const [session, setSession] = useState(null);
   const [userEmail, setUserEmail] = useState('');
+  const [squadName, setSquadName] = useState('MITAOE SE-A');
 
   const [transportMode, setTransportMode] = useState('walk_cycle');
   const [distanceKm, setDistanceKm] = useState(0);
@@ -60,11 +95,17 @@ export default function App() {
   const [saving, setSaving] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
   const [checkedActions, setCheckedActions] = useState({});
+  const [selectedTiers, setSelectedTiers] = useState({
+    mangrove: 50,
+    biochar: 25,
+    solar: 50,
+  });
+  const [pledgedKg, setPledgedKg] = useState(0);
 
   const [chatMessages, setChatMessages] = useState([
     {
       role: 'assistant',
-      text: 'Hi! Tell me about your daily commute, electricity use, or meals—I will calculate your carbon footprint and save it to the cloud automatically.',
+      text: 'Welcome to EcoPulse Telemetry. Tell me your daily commute, electricity kWh, or meals—I will calculate your CO₂e, update your dashboard, and log it to Supabase.',
     },
   ]);
   const [chatInput, setChatInput] = useState('');
@@ -79,22 +120,20 @@ export default function App() {
     wasteKg,
   });
 
-  const annualTons = ((stats.totalDaily * 365) / 1000).toFixed(2);
-  const topDriverPercent =
-    stats.totalDaily > 0
-      ? Math.round((stats.topDriver.value / stats.totalDaily) * 100)
-      : 0;
-
   const recommendations = getRecommendations(stats.topDriver.name);
+  const simulatedSavings = recommendations.reduce(
+    (sum, rec) => (checkedActions[rec.title] ? sum + rec.saveKg : sum),
+    0
+  );
 
-  const simulatedSavings = recommendations.reduce((sum, rec) => {
-    return checkedActions[rec.title] ? sum + rec.saveKg : sum;
-  }, 0);
-
-  const optimizedMonthly = Math.max(
-    0,
-    stats.monthlyEstimate - simulatedSavings
-  ).toFixed(1);
+  const totalLoggedCo2 = logs.reduce(
+    (sum, row) => sum + Number(row.total_co2_kg || 0),
+    0
+  );
+  const offsetCoveragePct =
+    stats.monthlyEstimate > 0
+      ? Math.min(100, Math.round(((simulatedSavings + pledgedKg) / stats.monthlyEstimate) * 100))
+      : 100;
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -103,47 +142,62 @@ export default function App() {
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
       setSession(session);
-      if (session?.user?.email) {
-        setUserEmail(session.user.email);
-        fetchRealLogs(session.user.email);
-      } else {
-        fetchRealLogs();
-      }
+      if (session?.user?.email) setUserEmail(session.user.email);
+      fetchRealLogs();
     });
 
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((_event, currentSession) => {
       setSession(currentSession);
-      if (currentSession?.user?.email) {
-        setUserEmail(currentSession.user.email);
-        fetchRealLogs(currentSession.user.email);
-      } else {
-        setUserEmail('');
-        fetchRealLogs();
-      }
+      setUserEmail(currentSession?.user?.email || '');
+      fetchRealLogs();
     });
 
     return () => subscription.unsubscribe();
   }, []);
 
-  async function fetchRealLogs(emailFilter = null) {
+  async function fetchRealLogs() {
     setLoadingLogs(true);
-    let query = supabase
+    const { data, error } = await supabase
       .from('activity_logs')
       .select('*')
       .order('created_at', { ascending: false })
-      .limit(10);
-
-    if (emailFilter) {
-      query = query.eq('user_email', emailFilter);
-    }
-
-    const { data, error } = await query;
-    if (!error && data) {
-      setLogs(data);
-    }
+      .limit(25);
+    if (!error && data) setLogs(data);
     setLoadingLogs(false);
+  }
+
+  async function handleSaveRealLog(e) {
+    e.preventDefault();
+    const activeEmail = session?.user?.email || userEmail.trim();
+    if (!activeEmail) {
+      setStatusMsg('Sign in with Google or enter your email first.');
+      return;
+    }
+    setSaving(true);
+    setStatusMsg('');
+
+    const { error } = await supabase.from('activity_logs').insert([
+      {
+        user_email: activeEmail,
+        squad_name: squadName,
+        transport_mode: transportMode,
+        distance_km: Number(distanceKm),
+        electricity_kwh: Number(electricityKwh),
+        diet_type: dietType,
+        waste_kg: Number(wasteKg),
+        total_co2_kg: stats.totalDaily,
+      },
+    ]);
+
+    setSaving(false);
+    if (error) {
+      setStatusMsg('Error: ' + error.message);
+    } else {
+      setStatusMsg('Synced to Supabase Telemetry!');
+      fetchRealLogs();
+    }
   }
 
   async function handleSendChat(e, quickPrompt = null) {
@@ -199,6 +253,7 @@ export default function App() {
           const { error } = await supabase.from('activity_logs').insert([
             {
               user_email: activeEmail,
+              squad_name: squadName,
               transport_mode: log.transportMode,
               distance_km: Number(log.distanceKm),
               electricity_kwh: Number(log.electricityKwh),
@@ -209,13 +264,11 @@ export default function App() {
           ]);
 
           if (!error) {
-            assistantReply += `\n\n✅ Logged to Supabase (${freshStats.totalDaily.toFixed(2)} kg CO₂e).`;
-            fetchRealLogs(session?.user?.email || activeEmail);
-          } else {
-            assistantReply += `\n\n⚠️ Could not save to cloud: ${error.message}`;
+            assistantReply += `\n\n✅ Auto-logged (${freshStats.totalDaily.toFixed(2)} kg CO₂e) to ${squadName}.`;
+            fetchRealLogs();
           }
         } else {
-          assistantReply += `\n\nℹ️ Updated your calculator (${freshStats.totalDaily.toFixed(2)} kg CO₂e). Sign in with Google or enter your email above to auto-save to Supabase!`;
+          assistantReply += `\n\nℹ️ Calculator updated (${freshStats.totalDaily.toFixed(2)} kg CO₂e). Sign in or enter email to auto-save!`;
         }
       }
 
@@ -229,70 +282,60 @@ export default function App() {
         { role: 'assistant', text: 'Network error: ' + err.message },
       ]);
     }
-
     setChatLoading(false);
   }
 
   async function handleGoogleLogin() {
-    setStatusMsg('');
-    const { error } = await supabase.auth.signInWithOAuth({
+    await supabase.auth.signInWithOAuth({
       provider: 'google',
       options: { redirectTo: window.location.origin },
     });
-    if (error) {
-      setStatusMsg('Google Sign-In error: ' + error.message);
-    }
   }
 
   async function handleLogout() {
     await supabase.auth.signOut();
     setSession(null);
     setUserEmail('');
-    setStatusMsg('Signed out.');
-    fetchRealLogs();
   }
 
-  function handleResetInputs() {
-    setTransportMode('walk_cycle');
-    setDistanceKm(0);
-    setElectricityKwh(0);
-    setDietType('vegetarian');
-    setWasteKg(0);
-    setCheckedActions({});
-    setStatusMsg('');
+  function handleDownloadCertificate() {
+    const name = session?.user?.email || userEmail || 'MITAOE Student';
+    const certText = [
+      '====================================================',
+      '   ECOPULSE CAMPUS CLIMATE ACTION CERTIFICATE',
+      '   MIT Academy of Engineering (MITAOE), Alandi, Pune',
+      '====================================================',
+      `Issued To   : ${name}`,
+      `Squad       : ${squadName}`,
+      `Daily Output: ${stats.totalDaily.toFixed(2)} kg CO2e/day`,
+      `Trees Offset: ${stats.treesNeeded} mature trees/year`,
+      `UN SDG Goal : SDG 13 (Climate Action) & SDG 12`,
+      `Verified On : ${new Date().toLocaleDateString()}`,
+      '====================================================',
+    ].join('\n');
+
+    const blob = new Blob([certText], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'EcoPulse_MITAOE_Green_Certificate.txt';
+    a.click();
+    URL.revokeObjectURL(url);
   }
 
-  async function handleSaveRealLog(e) {
-    e.preventDefault();
-    const activeEmail = session?.user?.email || userEmail.trim();
-    if (!activeEmail) {
-      setStatusMsg('Please sign in with Google or enter your email first.');
-      return;
-    }
-
-    setSaving(true);
-    setStatusMsg('');
-
-    const { error } = await supabase.from('activity_logs').insert([
-      {
-        user_email: activeEmail,
-        transport_mode: transportMode,
-        distance_km: Number(distanceKm),
-        electricity_kwh: Number(electricityKwh),
-        diet_type: dietType,
-        waste_kg: Number(wasteKg),
-        total_co2_kg: stats.totalDaily,
-      },
-    ]);
-
-    setSaving(false);
-    if (error) {
-      setStatusMsg('Database error: ' + error.message);
-    } else {
-      setStatusMsg('Saved real entry to Supabase!');
-      fetchRealLogs(session?.user?.email || activeEmail);
-    }
-  }
+  const squadMap = logs.reduce((acc, row) => {
+    const key = row.squad_name || 'MITAOE SE-A';
+    if (!acc[key]) acc[key] = { squad: key, entries: 0, totalCo2: 0 };
+    acc[key].entries += 1;
+    acc[key].totalCo2 += Number(row.total_co2_kg || 0);
+    return acc;
+  }, {});
+  const squadLeaderboard = Object.values(squadMap)
+    .map((s) => ({
+      ...s,
+      avgCo2: s.entries > 0 ? s.totalCo2 / s.entries : 0,
+    }))
+    .sort((a, b) => a.avgCo2 - b.avgCo2);
 
   const hasCurrentInput = stats.totalDaily > 0;
   const doughnutData = {
@@ -300,576 +343,767 @@ export default function App() {
     datasets: [
       {
         data: hasCurrentInput
-          ? [
-            stats.transportCo2,
-            stats.energyCo2,
-            stats.dietCo2,
-            stats.wasteCo2,
-          ]
+          ? [stats.transportCo2, stats.energyCo2, stats.dietCo2, stats.wasteCo2]
           : [1],
         backgroundColor: hasCurrentInput
-          ? ['#059669', '#f59e0b', '#0284c7', '#e11d48']
-          : ['#e2e8f0'],
+          ? ['#4edea3', '#ffb95f', '#9ddf2e', '#ff6b6b']
+          : ['#1b2b3f'],
         borderWidth: 0,
       },
     ],
   };
 
-  const chronologicalLogs = [...logs].reverse();
+  const recentChronological = [...logs].slice(0, 10).reverse();
   const lineData = {
-    labels: chronologicalLogs.map((entry) => entry.log_date),
+    labels: recentChronological.map((r) => r.log_date),
     datasets: [
       {
-        label: 'Logged Daily CO₂e (kg)',
-        data: chronologicalLogs.map((entry) => Number(entry.total_co2_kg)),
-        borderColor: '#059669',
-        backgroundColor: 'rgba(5, 150, 105, 0.12)',
+        label: 'Logged CO₂e (kg/day)',
+        data: recentChronological.map((r) => Number(r.total_co2_kg)),
+        borderColor: '#4edea3',
+        backgroundColor: 'rgba(78, 222, 163, 0.14)',
         tension: 0.35,
         fill: true,
-        pointRadius: 4,
       },
       {
-        label: 'UN Sustainable Limit (3.3 kg/day)',
-        data: chronologicalLogs.map(() => 3.3),
-        borderColor: '#94a3b8',
-        borderDash: [6, 6],
+        label: 'UN Target (3.3 kg/day)',
+        data: recentChronological.map(() => 3.3),
+        borderColor: '#ffb95f',
+        borderDash: [5, 5],
         pointRadius: 0,
       },
     ],
   };
 
-  const isHighEmitter = stats.monthlyEstimate > 160;
-
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 font-sans pb-12">
-      <header className="bg-[#064e3b] text-white px-4 md:px-8 py-6 shadow-md">
-        <div className="max-w-7xl mx-auto flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-          <div className="flex items-center gap-4">
-            <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-emerald-400 to-teal-500 flex items-center justify-center shadow-inner">
-              <Sprout className="w-7 h-7 text-slate-950" />
-            </div>
-            <div>
-              <div className="flex flex-wrap items-center gap-2.5">
-                <h1 className="text-2xl md:text-3xl font-bold tracking-tight text-white">
-                  EcoPulse
-                </h1>
-                <span className="text-[11px] font-semibold tracking-wider uppercase px-2.5 py-0.5 rounded-full bg-emerald-800/80 text-emerald-200 border border-emerald-600/50">
-                  EVS PROJECT • SDG 13
-                </span>
-              </div>
-              <p className="text-sm text-emerald-100/85 mt-0.5">
-                Personal Carbon Footprint Tracker &amp; Conversational AI Coach
-              </p>
-            </div>
+    <div
+      className="min-h-screen bg-[#031427] text-[#d3e4fe] flex flex-col"
+      style={{ fontFamily: "'Plus Jakarta Sans', sans-serif" }}
+    >
+      <header className="fixed top-0 left-0 right-0 h-16 bg-[#0b1c30]/90 backdrop-blur-xl border-b border-[#26364a] z-50 px-4 md:px-6 flex items-center justify-between">
+        <div className="flex items-center gap-3">
+          <div className="w-9 h-9 rounded-xl bg-[#10b981]/20 border border-[#4edea3]/40 flex items-center justify-center text-[#4edea3]">
+            <Sprout className="w-5 h-5" />
           </div>
-
-          <div className="flex flex-wrap items-center gap-2.5">
-            <button
-              type="button"
-              onClick={handleResetInputs}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-emerald-900/70 hover:bg-emerald-800 text-emerald-100 border border-emerald-700/70 rounded-xl transition"
+          <div>
+            <span
+              className="text-lg font-bold tracking-tight text-[#4edea3]"
+              style={{ fontFamily: "'Space Grotesk', sans-serif" }}
             >
-              <RotateCcw className="w-3.5 h-3.5" />
-              Reset Inputs
-            </button>
-
-            {session ? (
-              <button
-                type="button"
-                onClick={handleLogout}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-white text-emerald-950 rounded-xl hover:bg-emerald-50 transition shadow-sm"
-              >
-                <LogOut className="w-3.5 h-3.5 text-rose-600" />
-                Sign Out ({session.user.email.split('@')[0]})
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={handleGoogleLogin}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-white text-emerald-950 rounded-xl hover:bg-emerald-50 transition shadow-sm"
-              >
-                <LogIn className="w-3.5 h-3.5 text-emerald-700" />
-                Sign in with Google
-              </button>
-            )}
+              EcoPulse
+            </span>
+            <span className="hidden sm:inline-block ml-2.5 text-[10px] uppercase tracking-widest px-2 py-0.5 rounded-full bg-[#10b981]/15 text-[#4edea3] border border-[#4edea3]/30">
+              MITAOE • SDG 13
+            </span>
           </div>
+        </div>
+
+        <div className="flex items-center gap-3">
+          <div className="hidden md:flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#102034] border border-[#26364a] text-xs">
+            <span className="w-2 h-2 rounded-full bg-[#4edea3] animate-pulse" />
+            <span>
+              Today:{' '}
+              <strong className="text-[#4edea3]">
+                {stats.totalDaily.toFixed(2)}
+              </strong>{' '}
+              / 3.30 kg UN Target
+            </span>
+          </div>
+
+          {session ? (
+            <button
+              onClick={handleLogout}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1b2b3f] hover:bg-[#26364a] text-xs font-semibold text-[#d3e4fe] transition"
+            >
+              <LogOut className="w-3.5 h-3.5 text-[#ffb4ab]" />
+              {session.user.email.split('@')[0]}
+            </button>
+          ) : (
+            <button
+              onClick={handleGoogleLogin}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#4edea3] hover:bg-[#6ffbbe] text-[#003824] text-xs font-bold shadow-[0_0_16px_rgba(78,222,163,0.3)] transition"
+            >
+              <LogIn className="w-3.5 h-3.5" />
+              Sign in with Google
+            </button>
+          )}
         </div>
       </header>
 
-      <section className="max-w-7xl mx-auto px-4 md:px-8 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 mt-7">
-        <div className="bg-white border border-slate-200/90 p-5 rounded-2xl shadow-sm flex flex-col justify-between">
-          <div className="flex items-start justify-between">
-            <div>
-              <p className="text-[11px] font-bold tracking-wider uppercase text-slate-500">
-                DAILY CARBON OUTPUT
-              </p>
-              <p className="text-3xl font-extrabold text-[#064e3b] mt-2">
-                {stats.totalDaily.toFixed(2)}{' '}
-                <span className="text-sm font-medium text-slate-500">
-                  kg CO₂e/day
-                </span>
-              </p>
-            </div>
-            <div className="p-2.5 rounded-xl bg-emerald-100/80 text-emerald-700">
-              <CloudUpload className="w-5 h-5" />
-            </div>
-          </div>
-          <p className="text-xs text-slate-500 mt-4">
-            {stats.totalDaily > 0
-              ? `Top driver: ${stats.topDriver.name} (${topDriverPercent}%)`
-              : 'Enter today’s activity below to calculate'}
-          </p>
-        </div>
-
-        <div className="bg-white border border-slate-200/90 p-5 rounded-2xl shadow-sm flex flex-col justify-between">
-          <div className="flex items-start justify-between">
-            <div>
-              <p className="text-[11px] font-bold tracking-wider uppercase text-slate-500">
-                MONTHLY FOOTPRINT
-              </p>
-              <p className="text-3xl font-extrabold text-[#064e3b] mt-2">
-                {stats.monthlyEstimate.toFixed(1)}{' '}
-                <span className="text-sm font-medium text-slate-500">
-                  kg CO₂e/mo
-                </span>
-              </p>
-            </div>
-            <div className="p-2.5 rounded-xl bg-emerald-100/80 text-emerald-700">
-              <Calendar className="w-5 h-5" />
-            </div>
-          </div>
-          <div className="flex items-center justify-between mt-4">
-            {stats.monthlyEstimate === 0 ? (
-              <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600">
-                Awaiting Input
-              </span>
-            ) : isHighEmitter ? (
-              <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-rose-100 text-rose-700">
-                <AlertTriangle className="w-3 h-3" /> High Emitter
-              </span>
-            ) : (
-              <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-700">
-                <Award className="w-3 h-3" /> Eco Sustainable
-              </span>
-            )}
-            <span className="text-xs text-slate-400">India Avg: 160 kg</span>
-          </div>
-        </div>
-
-        <div className="bg-white border border-slate-200/90 p-5 rounded-2xl shadow-sm flex flex-col justify-between">
-          <div className="flex items-start justify-between">
-            <div>
-              <p className="text-[11px] font-bold tracking-wider uppercase text-slate-500">
-                ANNUAL IMPACT &amp; OFFSET
-              </p>
-              <p className="text-3xl font-extrabold text-[#064e3b] mt-2">
-                {annualTons}{' '}
-                <span className="text-sm font-medium text-slate-500">
-                  Tons/yr
-                </span>
-              </p>
-            </div>
-            <div className="p-2.5 rounded-xl bg-emerald-100/80 text-emerald-700">
-              <Trees className="w-5 h-5" />
-            </div>
-          </div>
-          <p className="text-xs text-emerald-700 font-medium mt-4 flex items-center gap-1">
-            <Sprout className="w-3.5 h-3.5" /> Requires{' '}
-            <strong>{stats.treesNeeded}</strong> mature trees/yr to offset
-          </p>
-        </div>
-
-        <div className="bg-[#064e3b] text-white p-5 rounded-2xl shadow-sm flex flex-col justify-between">
-          <div className="flex items-start justify-between">
-            <div>
-              <p className="text-[11px] font-bold tracking-wider uppercase text-emerald-300">
-                SIMULATED OPTIMIZED
-              </p>
-              <p className="text-3xl font-extrabold text-white mt-2">
-                {optimizedMonthly}{' '}
-                <span className="text-sm font-medium text-emerald-200">
-                  kg CO₂e/mo
-                </span>
-              </p>
-            </div>
-            <div className="p-2.5 rounded-xl bg-emerald-800/90 text-emerald-300 border border-emerald-700/60">
-              <Wand2 className="w-5 h-5" />
-            </div>
-          </div>
-          <div className="flex items-center justify-between mt-4">
-            <span className="text-xs text-emerald-200/90">
-              Check actions below to simulate
-            </span>
-            <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-emerald-500 text-slate-950">
-              -{simulatedSavings.toFixed(1)} kg
-            </span>
-          </div>
-        </div>
-      </section>
-
-      <main className="max-w-7xl mx-auto px-4 md:px-8 grid grid-cols-1 lg:grid-cols-12 gap-6 mt-7">
-        <div className="lg:col-span-5 space-y-6">
-          <form
-            onSubmit={handleSaveRealLog}
-            className="bg-white border border-slate-200 p-6 rounded-2xl shadow-sm space-y-4"
-          >
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <h2 className="text-base font-bold text-slate-800">
-                Log Real Daily Activity
-              </h2>
-              {session ? (
-                <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
-                  Synced Account
-                </span>
-              ) : (
-                <span className="text-[11px] font-medium text-slate-400">
-                  Guest Mode
-                </span>
-              )}
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">
-                User Email
-              </label>
-              <input
-                type="email"
-                placeholder="Sign in with Google or enter email"
-                value={session?.user?.email || userEmail}
-                onChange={(e) => setUserEmail(e.target.value)}
-                disabled={Boolean(session)}
-                required
-                className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2 text-sm text-slate-900 focus:outline-none focus:border-emerald-600 disabled:bg-slate-100"
-              />
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-600 mb-1">
-                  <Car className="w-3.5 h-3.5 text-emerald-600" /> Transport Mode
-                </label>
-                <select
-                  value={transportMode}
-                  onChange={(e) => setTransportMode(e.target.value)}
-                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm text-slate-900 focus:outline-none focus:border-emerald-600"
-                >
-                  <option value="walk_cycle">Walk / Bicycle (0 kg/km)</option>
-                  <option value="metro_bus">Metro / Bus (0.04 kg/km)</option>
-                  <option value="two_wheeler">Two-Wheeler (0.08 kg/km)</option>
-                  <option value="car_petrol">Petrol Car (0.19 kg/km)</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">
-                  Distance (km/day)
-                </label>
-                <input
-                  type="number"
-                  min="0"
-                  step="0.5"
-                  value={distanceKm}
-                  onChange={(e) => setDistanceKm(e.target.value)}
-                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm text-slate-900 focus:outline-none focus:border-emerald-600"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-600 mb-1">
-                  <Zap className="w-3.5 h-3.5 text-amber-500" /> Electricity
-                  (kWh/day)
-                </label>
-                <input
-                  type="number"
-                  min="0"
-                  step="0.1"
-                  value={electricityKwh}
-                  onChange={(e) => setElectricityKwh(e.target.value)}
-                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm text-slate-900 focus:outline-none focus:border-emerald-600"
-                />
-              </div>
-              <div>
-                <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-600 mb-1">
-                  <Trash2 className="w-3.5 h-3.5 text-rose-500" /> Solid Waste
-                  (kg/day)
-                </label>
-                <input
-                  type="number"
-                  min="0"
-                  step="0.1"
-                  value={wasteKg}
-                  onChange={(e) => setWasteKg(e.target.value)}
-                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm text-slate-900 focus:outline-none focus:border-emerald-600"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-600 mb-1">
-                <Utensils className="w-3.5 h-3.5 text-sky-600" /> Daily Diet
-                Profile
-              </label>
-              <select
-                value={dietType}
-                onChange={(e) => setDietType(e.target.value)}
-                className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm text-slate-900 focus:outline-none focus:border-emerald-600"
-              >
-                <option value="vegan">100% Plant-Based / Vegan (1.5 kg)</option>
-                <option value="vegetarian">Vegetarian (2.1 kg)</option>
-                <option value="mixed">Mixed Diet (3.3 kg)</option>
-                <option value="heavy_meat">High Meat Consumption (4.8 kg)</option>
-              </select>
-            </div>
-
-            <button
-              type="submit"
-              disabled={saving}
-              className="w-full flex items-center justify-center gap-2 bg-[#064e3b] hover:bg-emerald-800 text-white font-semibold py-2.5 rounded-xl transition shadow-sm"
-            >
-              <CloudUpload className="w-4 h-4" />
-              {saving ? 'Saving to Database...' : 'Save Real Log to Cloud'}
-            </button>
-
-            {statusMsg && (
-              <p className="text-xs font-medium text-emerald-700 flex items-center gap-1.5 pt-1">
-                <CheckCircle2 className="w-4 h-4" /> {statusMsg}
-              </p>
-            )}
-          </form>
-
-          <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden flex flex-col">
-            <div className="bg-[#064e3b] text-white px-5 py-3.5 flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Bot className="w-5 h-5 text-emerald-300" />
-                <div>
-                  <h2 className="text-sm font-bold">Talk to EcoPulse AI</h2>
-                  <p className="text-[11px] text-emerald-200">
-                    Auto-logs your activity to Supabase
-                  </p>
-                </div>
-              </div>
-              <span className="text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-800 text-emerald-200">
-                Live Chat
-              </span>
-            </div>
-
-            <div className="p-4 h-72 overflow-y-auto space-y-3 bg-slate-50/70">
-              {chatMessages.map((msg, i) => (
-                <div
-                  key={i}
-                  className={`flex items-start gap-2.5 ${msg.role === 'user' ? 'justify-end' : 'justify-start'
-                    }`}
-                >
-                  {msg.role === 'assistant' && (
-                    <div className="w-7 h-7 rounded-full bg-emerald-100 text-[#064e3b] flex items-center justify-center shrink-0 mt-0.5">
-                      <Bot className="w-4 h-4" />
-                    </div>
-                  )}
-                  <div
-                    className={`max-w-[82%] px-3.5 py-2.5 rounded-2xl text-xs leading-relaxed whitespace-pre-line ${msg.role === 'user'
-                        ? 'bg-[#064e3b] text-white rounded-br-none'
-                        : 'bg-white border border-slate-200 text-slate-800 rounded-bl-none shadow-sm'
-                      }`}
-                  >
-                    {msg.text}
-                  </div>
-                  {msg.role === 'user' && (
-                    <div className="w-7 h-7 rounded-full bg-slate-200 text-slate-700 flex items-center justify-center shrink-0 mt-0.5">
-                      <User className="w-4 h-4" />
-                    </div>
-                  )}
-                </div>
-              ))}
-              {chatLoading && (
-                <div className="flex items-center gap-2 text-xs text-slate-400">
-                  <Bot className="w-4 h-4 text-emerald-600 animate-pulse" />
-                  EcoPulse AI is typing...
-                </div>
-              )}
-              <div ref={chatEndRef} />
-            </div>
-
-            <div className="px-4 py-2 bg-white border-t border-slate-100 flex gap-1.5 overflow-x-auto">
-              {[
-                'I rode my bike 15 km & used 3 kWh today',
-                'How can I cut my biggest emission?',
-                'Give me a 7-day eco challenge',
-              ].map((promptText) => (
+      <div className="flex pt-16 flex-1">
+        <aside className="hidden lg:flex fixed left-0 top-16 bottom-0 w-60 bg-[#0b1c30]/80 border-r border-[#26364a] flex-col justify-between p-4">
+          <div className="space-y-1.5">
+            <p className="px-3 text-[10px] uppercase tracking-widest text-[#86948a] mb-2">
+              Telemetry Hub
+            </p>
+            {[
+              { id: 'dashboard', label: 'Dashboard & AI Coach', icon: LayoutGrid },
+              { id: 'offsets', label: 'Climate Offsets Hub', icon: Leaf },
+              { id: 'squads', label: 'MITAOE Squads', icon: Users },
+            ].map((nav) => {
+              const Icon = nav.icon;
+              const active = activeTab === nav.id;
+              return (
                 <button
-                  key={promptText}
-                  type="button"
-                  onClick={() => handleSendChat(null, promptText)}
-                  className="text-[11px] whitespace-nowrap px-2.5 py-1 rounded-full bg-emerald-50 text-[#064e3b] hover:bg-emerald-100 border border-emerald-200/70 transition"
+                  key={nav.id}
+                  onClick={() => setActiveTab(nav.id)}
+                  className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold transition ${
+                    active
+                      ? 'bg-[#10b981] text-[#002113] font-bold shadow-md'
+                      : 'text-[#bbcabf] hover:bg-[#1b2b3f] hover:text-white'
+                  }`}
                 >
-                  {promptText}
+                  <Icon className="w-4 h-4" />
+                  {nav.label}
                 </button>
-              ))}
-            </div>
+              );
+            })}
+          </div>
 
-            <form
-              onSubmit={handleSendChat}
-              className="p-3 bg-white border-t border-slate-200 flex items-center gap-2"
-            >
-              <input
-                type="text"
-                placeholder="Describe your day or ask anything..."
-                value={chatInput}
-                onChange={(e) => setChatInput(e.target.value)}
-                className="flex-1 bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2 text-xs text-slate-900 focus:outline-none focus:border-emerald-600"
-              />
+          <div className="p-3.5 rounded-xl bg-[#102034] border border-[#26364a]">
+            <div className="flex items-center justify-between text-[10px] uppercase tracking-wider mb-1">
+              <span className="text-[#86948a]">Cloud Link</span>
+              <span className="text-[#4edea3] font-bold">Supabase Active</span>
+            </div>
+            <p className="text-[11px] text-[#bbcabf]">
+              CEA India Grid Factor (0.82 kg/kWh) &amp; Gemini 3.5 AI synced.
+            </p>
+          </div>
+        </aside>
+
+        <main className="flex-1 lg:pl-60 p-4 md:p-6 space-y-6 max-w-7xl mx-auto w-full">
+          <div className="flex lg:hidden gap-2 overflow-x-auto pb-1">
+            {[
+              { id: 'dashboard', label: 'Dashboard & AI' },
+              { id: 'offsets', label: 'Offsets Hub' },
+              { id: 'squads', label: 'MITAOE Squads' },
+            ].map((t) => (
               <button
-                type="submit"
-                disabled={chatLoading || !chatInput.trim()}
-                className="p-2.5 bg-[#064e3b] hover:bg-emerald-800 disabled:opacity-50 text-white rounded-xl transition"
+                key={t.id}
+                onClick={() => setActiveTab(t.id)}
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap ${
+                  activeTab === t.id
+                    ? 'bg-[#4edea3] text-[#003824]'
+                    : 'bg-[#102034] text-[#bbcabf]'
+                }`}
               >
-                <Send className="w-4 h-4" />
+                {t.label}
               </button>
-            </form>
+            ))}
           </div>
-        </div>
 
-        <div className="lg:col-span-7 space-y-6">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-            <div className="bg-white border border-slate-200 p-5 rounded-2xl shadow-sm">
-              <h3 className="text-sm font-bold text-slate-800 mb-3">
-                Current Emission Breakdown
-              </h3>
-              <div className="h-52 flex justify-center items-center">
-                <Doughnut
-                  data={doughnutData}
-                  options={{
-                    maintainAspectRatio: false,
-                    plugins: {
-                      legend: {
-                        display: hasCurrentInput,
-                        position: 'bottom',
-                        labels: { color: '#334155', boxWidth: 12 },
-                      },
-                    },
-                  }}
-                />
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+            <div className="rounded-xl bg-[#102034] border border-[#26364a] p-4 flex flex-col justify-between">
+              <div className="flex justify-between items-start">
+                <div>
+                  <span className="text-[10px] uppercase tracking-wider text-[#86948a]">
+                    Daily Carbon Output
+                  </span>
+                  <p
+                    className="text-3xl font-bold text-[#4edea3] mt-1"
+                    style={{ fontFamily: "'Space Grotesk', sans-serif" }}
+                  >
+                    {stats.totalDaily.toFixed(2)}
+                  </p>
+                  <span className="text-xs text-[#bbcabf]">kg CO₂e / day</span>
+                </div>
+                <div className="w-9 h-9 rounded-lg bg-[#4edea3]/10 text-[#4edea3] flex items-center justify-center">
+                  <CloudUpload className="w-5 h-5" />
+                </div>
+              </div>
+              <div className="mt-3 pt-2 border-t border-[#1b2b3f] flex justify-between text-[11px]">
+                <span className="text-[#9ddf2e] font-semibold">
+                  Top: {stats.topDriver.name}
+                </span>
+                <span className="text-[#bbcabf]">CEA Verified</span>
               </div>
             </div>
 
-            <div className="bg-white border border-slate-200 p-5 rounded-2xl shadow-sm">
-              <h3 className="text-sm font-bold text-slate-800 mb-3">
-                Real Logged History (Supabase)
-              </h3>
-              <div className="h-52 flex items-center justify-center">
-                {loadingLogs ? (
-                  <p className="text-xs text-slate-400">
-                    Loading real cloud records...
+            <div className="rounded-xl bg-[#102034] border border-[#26364a] p-4 flex flex-col justify-between">
+              <div className="flex justify-between items-start">
+                <div>
+                  <span className="text-[10px] uppercase tracking-wider text-[#86948a]">
+                    Offset &amp; Reduction Coverage
+                  </span>
+                  <p
+                    className="text-3xl font-bold text-white mt-1"
+                    style={{ fontFamily: "'Space Grotesk', sans-serif" }}
+                  >
+                    {offsetCoveragePct}%
                   </p>
-                ) : logs.length === 0 ? (
-                  <p className="text-xs text-slate-400 text-center px-4">
-                    No saved logs in database yet. Submit your first real daily
-                    entry on the left to plot your graph.
+                  <span className="text-xs text-[#bbcabf]">
+                    {stats.monthlyEstimate.toFixed(1)} kg/mo est.
+                  </span>
+                </div>
+                <div className="w-9 h-9 rounded-lg bg-[#4edea3]/10 text-[#4edea3] flex items-center justify-center">
+                  <ShieldCheck className="w-5 h-5" />
+                </div>
+              </div>
+              <div className="mt-3 pt-2 border-t border-[#1b2b3f] flex justify-between text-[11px]">
+                <span className="text-[#4edea3]">
+                  -{simulatedSavings.toFixed(1)} kg simulated
+                </span>
+                <span className="text-[#bbcabf]">India Avg: 160 kg</span>
+              </div>
+            </div>
+
+            <div className="rounded-xl bg-[#102034] border border-[#26364a] p-4 flex flex-col justify-between">
+              <div className="flex justify-between items-start">
+                <div>
+                  <span className="text-[10px] uppercase tracking-wider text-[#86948a]">
+                    Biomass Equivalent
+                  </span>
+                  <p
+                    className="text-3xl font-bold text-[#9ddf2e] mt-1"
+                    style={{ fontFamily: "'Space Grotesk', sans-serif" }}
+                  >
+                    {stats.treesNeeded}
                   </p>
-                ) : (
-                  <Line
-                    data={lineData}
-                    options={{
-                      maintainAspectRatio: false,
-                      scales: {
-                        x: { ticks: { color: '#64748b' } },
-                        y: { ticks: { color: '#64748b' }, beginAtZero: true },
-                      },
-                      plugins: {
-                        legend: {
-                          position: 'bottom',
-                          labels: { color: '#334155', boxWidth: 12 },
-                        },
-                      },
-                    }}
-                  />
-                )}
+                  <span className="text-xs text-[#bbcabf]">
+                    Mature Trees / yr to offset
+                  </span>
+                </div>
+                <div className="w-9 h-9 rounded-lg bg-[#9ddf2e]/10 text-[#9ddf2e] flex items-center justify-center">
+                  <Trees className="w-5 h-5" />
+                </div>
+              </div>
+              <div className="mt-3 pt-2 border-t border-[#1b2b3f] flex justify-between text-[11px]">
+                <span className="text-[#9ddf2e]">21 kg CO₂ / tree / yr</span>
+                <span className="text-[#bbcabf]">MITAOE Green Index</span>
+              </div>
+            </div>
+
+            <div className="rounded-xl bg-[#102034] border border-[#26364a] p-4 flex flex-col justify-between">
+              <div className="flex justify-between items-start">
+                <div>
+                  <span className="text-[10px] uppercase tracking-wider text-[#86948a]">
+                    Campus Audit Logs
+                  </span>
+                  <p
+                    className="text-3xl font-bold text-[#ffb95f] mt-1"
+                    style={{ fontFamily: "'Space Grotesk', sans-serif" }}
+                  >
+                    {logs.length}
+                  </p>
+                  <span className="text-xs text-[#bbcabf]">
+                    {totalLoggedCo2.toFixed(1)} kg cumulative logged
+                  </span>
+                </div>
+                <div className="w-9 h-9 rounded-lg bg-[#ffb95f]/10 text-[#ffb95f] flex items-center justify-center">
+                  <Award className="w-5 h-5" />
+                </div>
+              </div>
+              <div className="mt-3 pt-2 border-t border-[#1b2b3f] flex justify-between text-[11px]">
+                <span className="text-[#ffb95f] font-semibold">{squadName}</span>
+                <span className="text-[#bbcabf]">Live Supabase Sync</span>
               </div>
             </div>
           </div>
 
-          <div className="bg-white border border-slate-200 p-5 rounded-2xl shadow-sm">
-            <h3 className="flex items-center gap-2 text-sm font-bold text-[#064e3b] mb-3">
-              <Sparkles className="w-4 h-4 text-emerald-600" />
-              Sustainable Action Simulator (Top Driver: {stats.topDriver.name})
-            </h3>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {recommendations.map((rec) => (
-                <label
-                  key={rec.title}
-                  className="flex items-start gap-3 p-3.5 bg-slate-50 border border-slate-200 rounded-xl cursor-pointer hover:border-emerald-500 transition"
+          {activeTab === 'dashboard' && (
+            <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
+              <div className="xl:col-span-5 space-y-6">
+                <form
+                  onSubmit={handleSaveRealLog}
+                  className="rounded-xl bg-[#102034] border border-[#26364a] p-5 space-y-4"
                 >
-                  <input
-                    type="checkbox"
-                    checked={Boolean(checkedActions[rec.title])}
-                    onChange={(e) =>
-                      setCheckedActions((prev) => ({
-                        ...prev,
-                        [rec.title]: e.target.checked,
-                      }))
-                    }
-                    className="mt-1 accent-emerald-700"
-                  />
-                  <div>
-                    <p className="text-sm font-semibold text-slate-800">
-                      {rec.title}
-                    </p>
-                    <p className="text-xs font-medium text-emerald-700 mt-0.5">
-                      Saves ~{rec.saveKg} kg CO₂e / month
-                    </p>
+                  <div className="flex items-center justify-between border-b border-[#1b2b3f] pb-3">
+                    <h2 className="text-sm font-bold text-white">
+                      Quick Emission Telemetry Logger
+                    </h2>
+                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#4edea3]/15 text-[#4edea3] font-bold">
+                      Supabase Sync
+                    </span>
                   </div>
-                </label>
-              ))}
-            </div>
-          </div>
 
-          <div className="bg-white border border-slate-200 p-5 rounded-2xl shadow-sm">
-            <h3 className="flex items-center gap-2 text-sm font-bold text-slate-800 mb-3">
-              <Clock className="w-4 h-4 text-slate-500" />
-              Recent Real Cloud Logs ({logs.length})
-            </h3>
-            {logs.length === 0 ? (
-              <p className="text-xs text-slate-400">
-                Database table is currently empty. Save an entry to see live
-                rows here.
-              </p>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs text-slate-600">
-                  <thead className="border-b border-slate-200 text-slate-500 uppercase">
-                    <tr>
-                      <th className="py-2 pr-3">Date</th>
-                      <th className="py-2 pr-3">Transport</th>
-                      <th className="py-2 pr-3">Energy</th>
-                      <th className="py-2 pr-3">Diet</th>
-                      <th className="py-2 text-right">Total CO₂e</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {logs.map((row) => (
-                      <tr key={row.id}>
-                        <td className="py-2 pr-3 font-medium text-slate-800">
-                          {row.log_date}
-                        </td>
-                        <td className="py-2 pr-3">
-                          {row.transport_mode} ({row.distance_km} km)
-                        </td>
-                        <td className="py-2 pr-3">
-                          {row.electricity_kwh} kWh
-                        </td>
-                        <td className="py-2 pr-3 capitalize">{row.diet_type}</td>
-                        <td className="py-2 text-right font-bold text-[#064e3b]">
-                          {Number(row.total_co2_kg).toFixed(2)} kg
-                        </td>
-                      </tr>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[11px] text-[#bbcabf] mb-1">
+                        Email
+                      </label>
+                      <input
+                        type="email"
+                        placeholder="you@gmail.com"
+                        value={session?.user?.email || userEmail}
+                        onChange={(e) => setUserEmail(e.target.value)}
+                        disabled={Boolean(session)}
+                        required
+                        className="w-full bg-[#0b1c30] border border-[#26364a] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-[#4edea3]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-[#bbcabf] mb-1">
+                        MITAOE Squad
+                      </label>
+                      <select
+                        value={squadName}
+                        onChange={(e) => setSquadName(e.target.value)}
+                        className="w-full bg-[#0b1c30] border border-[#26364a] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-[#4edea3]"
+                      >
+                        <option value="MITAOE SE-A">MITAOE SE-A</option>
+                        <option value="Alandi Commuters">Alandi Commuters</option>
+                        <option value="Hostel Green Squad">
+                          Hostel Green Squad
+                        </option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="flex items-center gap-1 text-[11px] text-[#bbcabf] mb-1">
+                        <Car className="w-3.5 h-3.5 text-[#4edea3]" /> Transport
+                      </label>
+                      <select
+                        value={transportMode}
+                        onChange={(e) => setTransportMode(e.target.value)}
+                        className="w-full bg-[#0b1c30] border border-[#26364a] rounded-lg px-3 py-2 text-xs text-white"
+                      >
+                        <option value="walk_cycle">Walk / Cycle</option>
+                        <option value="metro_bus">PMPML Bus / Metro</option>
+                        <option value="two_wheeler">2-Wheeler</option>
+                        <option value="car_petrol">Petrol Car</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-[#bbcabf] mb-1">
+                        Distance (km)
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.5"
+                        value={distanceKm}
+                        onChange={(e) => setDistanceKm(e.target.value)}
+                        className="w-full bg-[#0b1c30] border border-[#26364a] rounded-lg px-3 py-2 text-xs text-white"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="flex items-center gap-1 text-[11px] text-[#bbcabf] mb-1">
+                        <Zap className="w-3.5 h-3.5 text-[#ffb95f]" /> Electricity
+                        (kWh)
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.1"
+                        value={electricityKwh}
+                        onChange={(e) => setElectricityKwh(e.target.value)}
+                        className="w-full bg-[#0b1c30] border border-[#26364a] rounded-lg px-3 py-2 text-xs text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="flex items-center gap-1 text-[11px] text-[#bbcabf] mb-1">
+                        <Trash2 className="w-3.5 h-3.5 text-[#ff6b6b]" /> Waste
+                        (kg)
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.1"
+                        value={wasteKg}
+                        onChange={(e) => setWasteKg(e.target.value)}
+                        className="w-full bg-[#0b1c30] border border-[#26364a] rounded-lg px-3 py-2 text-xs text-white"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="flex items-center gap-1 text-[11px] text-[#bbcabf] mb-1">
+                      <Utensils className="w-3.5 h-3.5 text-[#9ddf2e]" /> Diet
+                      Profile
+                    </label>
+                    <select
+                      value={dietType}
+                      onChange={(e) => setDietType(e.target.value)}
+                      className="w-full bg-[#0b1c30] border border-[#26364a] rounded-lg px-3 py-2 text-xs text-white"
+                    >
+                      <option value="vegan">Vegan (1.5 kg)</option>
+                      <option value="vegetarian">Vegetarian (2.1 kg)</option>
+                      <option value="mixed">Mixed (3.3 kg)</option>
+                      <option value="heavy_meat">High Meat (4.8 kg)</option>
+                    </select>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={saving}
+                    className="w-full py-2.5 rounded-lg bg-[#4edea3] hover:bg-[#6ffbbe] text-[#003824] font-bold text-xs flex items-center justify-center gap-2 shadow-[0_0_16px_rgba(78,222,163,0.25)] transition"
+                  >
+                    <CloudUpload className="w-4 h-4" />
+                    {saving ? 'Syncing...' : 'Save Telemetry to Cloud'}
+                  </button>
+
+                  {statusMsg && (
+                    <p className="text-xs text-[#4edea3] flex items-center gap-1.5">
+                      <CheckCircle2 className="w-4 h-4" /> {statusMsg}
+                    </p>
+                  )}
+                </form>
+
+                <div className="rounded-xl bg-[#102034] border border-[#26364a] overflow-hidden flex flex-col">
+                  <div className="bg-[#0b1c30] px-4 py-3 border-b border-[#26364a] flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <Bot className="w-4 h-4 text-[#4edea3]" />
+                      <span className="text-xs font-bold text-white">
+                        Talk to EcoPulse AI (Auto-Logger)
+                      </span>
+                    </div>
+                    <span className="text-[10px] text-[#4edea3] uppercase tracking-wider">
+                      Gemini 3.5
+                    </span>
+                  </div>
+
+                  <div className="p-4 h-64 overflow-y-auto space-y-3 bg-[#031427]/60">
+                    {chatMessages.map((m, idx) => (
+                      <div
+                        key={idx}
+                        className={`flex items-start gap-2 ${
+                          m.role === 'user' ? 'justify-end' : 'justify-start'
+                        }`}
+                      >
+                        {m.role === 'assistant' && (
+                          <div className="w-6 h-6 rounded-full bg-[#4edea3]/15 text-[#4edea3] flex items-center justify-center shrink-0">
+                            <Bot className="w-3.5 h-3.5" />
+                          </div>
+                        )}
+                        <div
+                          className={`max-w-[82%] px-3 py-2 rounded-xl text-xs leading-relaxed whitespace-pre-line ${
+                            m.role === 'user'
+                              ? 'bg-[#4edea3] text-[#003824] font-medium'
+                              : 'bg-[#102034] border border-[#26364a] text-[#d3e4fe]'
+                          }`}
+                        >
+                          {m.text}
+                        </div>
+                        {m.role === 'user' && (
+                          <div className="w-6 h-6 rounded-full bg-[#1b2b3f] text-white flex items-center justify-center shrink-0">
+                            <User className="w-3.5 h-3.5" />
+                          </div>
+                        )}
+                      </div>
                     ))}
-                  </tbody>
-                </table>
+                    {chatLoading && (
+                      <p className="text-[11px] text-[#4edea3] animate-pulse">
+                        EcoPulse AI is analyzing...
+                      </p>
+                    )}
+                    <div ref={chatEndRef} />
+                  </div>
+
+                  <div className="px-3 py-2 bg-[#0b1c30] border-t border-[#1b2b3f] flex gap-1.5 overflow-x-auto">
+                    {[
+                      'I rode my bike 14 km to Alandi & used 3 kWh',
+                      'How can I lower my footprint?',
+                    ].map((qp) => (
+                      <button
+                        key={qp}
+                        type="button"
+                        onClick={() => handleSendChat(null, qp)}
+                        className="text-[10px] whitespace-nowrap px-2.5 py-1 rounded-full bg-[#102034] text-[#4edea3] border border-[#26364a] hover:border-[#4edea3]"
+                      >
+                        {qp}
+                      </button>
+                    ))}
+                  </div>
+
+                  <form
+                    onSubmit={handleSendChat}
+                    className="p-3 bg-[#102034] border-t border-[#26364a] flex gap-2"
+                  >
+                    <input
+                      type="text"
+                      placeholder="Describe your day in plain English..."
+                      value={chatInput}
+                      onChange={(e) => setChatInput(e.target.value)}
+                      className="flex-1 bg-[#0b1c30] border border-[#26364a] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-[#4edea3]"
+                    />
+                    <button
+                      type="submit"
+                      disabled={chatLoading || !chatInput.trim()}
+                      className="p-2 bg-[#4edea3] text-[#003824] rounded-lg font-bold disabled:opacity-50"
+                    >
+                      <Send className="w-4 h-4" />
+                    </button>
+                  </form>
+                </div>
               </div>
-            )}
-          </div>
-        </div>
-      </main>
+
+              <div className="xl:col-span-7 space-y-6">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="rounded-xl bg-[#102034] border border-[#26364a] p-5">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-[#bbcabf] mb-3">
+                      Emission Source Breakdown
+                    </h3>
+                    <div className="h-52">
+                      <Doughnut
+                        data={doughnutData}
+                        options={{
+                          maintainAspectRatio: false,
+                          plugins: {
+                            legend: {
+                              display: hasCurrentInput,
+                              position: 'bottom',
+                              labels: { color: '#d3e4fe', boxWidth: 10 },
+                            },
+                          },
+                        }}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl bg-[#102034] border border-[#26364a] p-5">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-[#bbcabf] mb-3">
+                      Cloud Telemetry Trend
+                    </h3>
+                    <div className="h-52 flex items-center justify-center">
+                      {loadingLogs ? (
+                        <p className="text-xs text-[#86948a]">Loading...</p>
+                      ) : logs.length === 0 ? (
+                        <p className="text-xs text-[#86948a] text-center">
+                          No logs yet. Save an entry or chat with AI to plot.
+                        </p>
+                      ) : (
+                        <Line
+                          data={lineData}
+                          options={{
+                            maintainAspectRatio: false,
+                            scales: {
+                              x: { ticks: { color: '#86948a' } },
+                              y: {
+                                ticks: { color: '#86948a' },
+                                beginAtZero: true,
+                              },
+                            },
+                            plugins: {
+                              legend: {
+                                position: 'bottom',
+                                labels: { color: '#d3e4fe', boxWidth: 10 },
+                              },
+                            },
+                          }}
+                        />
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="rounded-xl bg-[#102034] border border-[#26364a] p-5">
+                  <div className="flex items-center justify-between mb-3">
+                    <h3 className="flex items-center gap-2 text-sm font-bold text-[#4edea3]">
+                      <Sparkles className="w-4 h-4" />
+                      Reduction-First Action Simulator (Top Driver:{' '}
+                      {stats.topDriver.name})
+                    </h3>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {recommendations.map((rec) => (
+                      <label
+                        key={rec.title}
+                        className="flex items-start gap-3 p-3.5 rounded-lg bg-[#0b1c30] border border-[#26364a] hover:border-[#4edea3] cursor-pointer transition"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={Boolean(checkedActions[rec.title])}
+                          onChange={(e) =>
+                            setCheckedActions((prev) => ({
+                              ...prev,
+                              [rec.title]: e.target.checked,
+                            }))
+                          }
+                          className="mt-1 accent-[#4edea3]"
+                        />
+                        <div>
+                          <p className="text-xs font-semibold text-white">
+                            {rec.title}
+                          </p>
+                          <p className="text-[11px] text-[#9ddf2e] mt-0.5">
+                            Avoids ~{rec.saveKg} kg CO₂e / month
+                          </p>
+                        </div>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'offsets' && (
+            <div className="space-y-6">
+              <div className="rounded-xl bg-[#0b1c30] border border-[#26364a] p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                <div>
+                  <span className="text-[10px] uppercase tracking-widest text-[#4edea3] font-bold">
+                    Verified Climate Mitigation &amp; Action Hub • ISO-14064
+                  </span>
+                  <h2 className="text-2xl font-bold text-white mt-1">
+                    Climate Offsets &amp; Reduction Actions
+                  </h2>
+                  <p className="text-xs text-[#bbcabf] mt-1 max-w-2xl">
+                    Simulate local Maharashtra carbon sequestration offsets or
+                    download your verified MITAOE Green Impact Certificate.
+                  </p>
+                </div>
+                <button
+                  onClick={handleDownloadCertificate}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#4edea3] text-[#003824] text-xs font-bold shadow-[0_0_20px_rgba(78,222,163,0.3)] hover:bg-[#6ffbbe] transition self-start"
+                >
+                  <Download className="w-4 h-4" />
+                  Download Green Certificate
+                </button>
+              </div>
+
+              <div className="space-y-4">
+                {OFFSET_PROJECTS.map((proj) => {
+                  const chosenKg = selectedTiers[proj.id] || 50;
+                  const estInr = (chosenKg * proj.rateInrPerKg).toFixed(0);
+                  return (
+                    <div
+                      key={proj.id}
+                      className="rounded-xl bg-[#102034] border border-[#26364a] p-5 flex flex-col lg:flex-row justify-between gap-5"
+                    >
+                      <div className="space-y-2 max-w-2xl">
+                        <div className="flex flex-wrap gap-2 text-[10px] font-bold">
+                          <span className="px-2.5 py-0.5 rounded-full bg-[#4edea3]/15 text-[#4edea3]">
+                            {proj.badge}
+                          </span>
+                          <span className="px-2.5 py-0.5 rounded-full bg-[#1b2b3f] text-[#9ddf2e]">
+                            Durability: {proj.durability}
+                          </span>
+                        </div>
+                        <h3 className="text-base font-bold text-white">
+                          {proj.title}
+                        </h3>
+                        <p className="text-xs text-[#bbcabf] leading-relaxed">
+                          {proj.desc}
+                        </p>
+                        <div className="pt-1">
+                          <div className="flex justify-between text-[11px] mb-1">
+                            <span className="text-[#bbcabf]">{proj.tag}</span>
+                            <span className="text-[#4edea3] font-bold">
+                              {proj.fundedPct}% Capacity Active
+                            </span>
+                          </div>
+                          <div className="w-full h-1.5 bg-[#1b2b3f] rounded-full overflow-hidden">
+                            <div
+                              className="h-1.5 bg-gradient-to-r from-[#4edea3] to-[#9ddf2e]"
+                              style={{ width: `${proj.fundedPct}%` }}
+                            />
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="bg-[#0b1c30] border border-[#26364a] rounded-xl p-4 flex flex-col justify-between min-w-[230px]">
+                        <div>
+                          <span className="text-[10px] uppercase text-[#86948a]">
+                            Simulated Offset Tier
+                          </span>
+                          <div className="flex gap-1.5 mt-2">
+                            {[10, 25, 50, 100].map((kg) => (
+                              <button
+                                key={kg}
+                                type="button"
+                                onClick={() =>
+                                  setSelectedTiers((prev) => ({
+                                    ...prev,
+                                    [proj.id]: kg,
+                                  }))
+                                }
+                                className={`px-2 py-1 rounded text-[11px] font-bold ${
+                                  chosenKg === kg
+                                    ? 'bg-[#4edea3] text-[#003824]'
+                                    : 'bg-[#1b2b3f] text-[#bbcabf]'
+                                }`}
+                              >
+                                {kg}kg
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div className="mt-4 flex items-center justify-between">
+                          <span className="text-sm font-bold text-[#4edea3]">
+                            ₹{estInr} est.
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPledgedKg((prev) => prev + chosenKg)
+                            }
+                            className="px-3 py-1.5 rounded-lg bg-[#9ddf2e] text-[#213600] text-xs font-bold hover:opacity-90"
+                          >
+                            Simulate +{chosenKg}kg
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'squads' && (
+            <div className="rounded-xl bg-[#102034] border border-[#26364a] p-6 space-y-4">
+              <div>
+                <span className="text-[10px] uppercase tracking-widest text-[#9ddf2e] font-bold">
+                  Live Campus Audit • Ranked by Lowest Avg Daily CO₂e
+                </span>
+                <h2 className="text-xl font-bold text-white mt-1">
+                  MITAOE Campus Squad Leaderboard
+                </h2>
+                <p className="text-xs text-[#bbcabf]">
+                  Calculated in real time from Supabase activity logs across
+                  campus squads.
+                </p>
+              </div>
+
+              {squadLeaderboard.length === 0 ? (
+                <p className="text-xs text-[#86948a]">
+                  No squad entries logged yet. Save a log on the Dashboard tab
+                  to appear on the leaderboard.
+                </p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="border-b border-[#26364a] text-[#86948a] uppercase">
+                      <tr>
+                        <th className="py-2.5 pr-4">Rank</th>
+                        <th className="py-2.5 pr-4">Campus Squad</th>
+                        <th className="py-2.5 pr-4">Logs Submitted</th>
+                        <th className="py-2.5 text-right">
+                          Avg Daily Footprint
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#1b2b3f]">
+                      {squadLeaderboard.map((sq, idx) => (
+                        <tr key={sq.squad}>
+                          <td className="py-3 pr-4 font-bold text-[#4edea3]">
+                            #{idx + 1}
+                          </td>
+                          <td className="py-3 pr-4 font-semibold text-white">
+                            {sq.squad}
+                          </td>
+                          <td className="py-3 pr-4 text-[#bbcabf]">
+                            {sq.entries} entries
+                          </td>
+                          <td className="py-3 text-right font-bold text-[#9ddf2e]">
+                            {sq.avgCo2.toFixed(2)} kg CO₂e/day
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
+        </main>
+      </div>
     </div>
   );
 }

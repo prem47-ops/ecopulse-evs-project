@@ -1,67 +1,83 @@
 export const EMISSION_FACTORS = {
-    transport: {
-        walk_cycle: 0,
-        metro_bus: 0.04,    // kg CO2e per km
-        two_wheeler: 0.08,  // kg CO2e per km
-        car_petrol: 0.19,   // kg CO2e per km
-    },
-    electricity: 0.82,    // Indian CEA grid factor (kg CO2e per kWh)
-    diet: {
-        vegan: 1.5,
-        vegetarian: 2.1,
-        mixed: 3.3,
-        heavy_meat: 4.8,
-    },
-    waste: 0.58,          // kg CO2e per kg municipal solid waste
+  transport: {
+    walk_cycle: 0.0,
+    metro_bus: 0.04,
+    two_wheeler: 0.08,
+    car_petrol: 0.19,
+  },
+  electricityPerKwh: 0.82, // CEA India Grid Emission Factor (kg CO2e/kWh)
+  diet: {
+    vegan: 1.5,
+    vegetarian: 2.1,
+    mixed: 3.3,
+    heavy_meat: 4.8,
+  },
+  wastePerKg: 0.58,
 };
 
-export function calculateDailyFootprint({ transportMode, distanceKm, electricityKwh, dietType, wasteKg }) {
-    const transportCo2 = Number(((EMISSION_FACTORS.transport[transportMode] || 0) * Number(distanceKm || 0)).toFixed(2));
-    const energyCo2 = Number((EMISSION_FACTORS.electricity * Number(electricityKwh || 0)).toFixed(2));
-    const dietCo2 = Number((EMISSION_FACTORS.diet[dietType] || 2.1).toFixed(2));
-    const wasteCo2 = Number((EMISSION_FACTORS.waste * Number(wasteKg || 0)).toFixed(2));
+export function calculateDailyFootprint({
+  transportMode = 'walk_cycle',
+  distanceKm = 0,
+  electricityKwh = 0,
+  dietType = 'vegetarian',
+  wasteKg = 0,
+}) {
+  const transportCo2 =
+    (Number(distanceKm) || 0) * (EMISSION_FACTORS.transport[transportMode] || 0);
+  const energyCo2 =
+    (Number(electricityKwh) || 0) * EMISSION_FACTORS.electricityPerKwh;
+  const dietCo2 = EMISSION_FACTORS.diet[dietType] ?? 2.1;
+  const wasteCo2 = (Number(wasteKg) || 0) * EMISSION_FACTORS.wastePerKg;
 
-    const totalDaily = Number((transportCo2 + energyCo2 + dietCo2 + wasteCo2).toFixed(2));
-    const monthlyEstimate = Number((totalDaily * 30).toFixed(1));
-    const treesNeeded = Math.ceil((totalDaily * 365) / 21);
+  const totalDaily = transportCo2 + energyCo2 + dietCo2 + wasteCo2;
+  const monthlyEstimate = totalDaily * 30;
+  const treesNeeded = Math.max(1, Math.ceil((totalDaily * 365) / 21));
 
-    const breakdown = [
-        { name: 'Transport', value: transportCo2 },
-        { name: 'Electricity', value: energyCo2 },
-        { name: 'Diet', value: dietCo2 },
-        { name: 'Waste', value: wasteCo2 },
-    ].sort((a, b) => b.value - a.value);
+  const drivers = [
+    { name: 'Transport', value: transportCo2 },
+    { name: 'Home Energy', value: energyCo2 },
+    { name: 'Diet', value: dietCo2 },
+    { name: 'Solid Waste', value: wasteCo2 },
+  ].sort((a, b) => b.value - a.value);
 
-    return {
-        transportCo2,
-        energyCo2,
-        dietCo2,
-        wasteCo2,
-        totalDaily,
-        monthlyEstimate,
-        treesNeeded,
-        topDriver: breakdown[0],
-    };
+  return {
+    transportCo2,
+    energyCo2,
+    dietCo2,
+    wasteCo2,
+    totalDaily,
+    monthlyEstimate,
+    treesNeeded,
+    topDriver: drivers[0],
+  };
 }
 
-export function getRecommendations(topCategory) {
-    const tips = {
-        Transport: [
-            { title: 'Switch 2 days/week to Metro or Bus', saveKg: 14.4 },
-            { title: 'Carpool with classmates for campus commute', saveKg: 18.0 },
-        ],
-        Electricity: [
-            { title: 'Reduce AC usage by 1.5 hours daily', saveKg: 36.9 },
-            { title: 'Eliminate phantom standby power overnight', saveKg: 9.8 },
-        ],
-        Diet: [
-            { title: 'Adopt 3 plant-based meals per week', saveKg: 16.5 },
-            { title: 'Source local seasonal produce', saveKg: 7.2 },
-        ],
-        Waste: [
-            { title: 'Segregate wet waste for campus composting', saveKg: 10.4 },
-            { title: 'Switch to reusable bottle & cloth bag', saveKg: 5.2 },
-        ],
-    };
-    return tips[topCategory] || tips.Transport;
+export function getRecommendations(topDriverName) {
+  const catalog = {
+    Transport: [
+      { title: 'Switch 3 weekly commutes to PMPML Bus / Pune Metro', saveKg: 28.5 },
+      { title: 'Carpool with MITAOE classmates on Alandi route', saveKg: 21.0 },
+      { title: 'Walk or cycle for short <3 km campus errands', saveKg: 12.0 },
+      { title: 'Maintain optimal tire pressure & steady 45 km/h speed', saveKg: 9.5 },
+    ],
+    'Home Energy': [
+      { title: 'Set AC to 25°C instead of 20°C (saves ~25% power)', saveKg: 34.0 },
+      { title: 'Replace incandescent bulbs with 9W BEE 5-Star LEDs', saveKg: 14.5 },
+      { title: 'Unplug laptop/phone chargers & idle appliances overnight', saveKg: 8.0 },
+      { title: 'Use natural daylight & cross-ventilation until 6 PM', saveKg: 11.0 },
+    ],
+    Diet: [
+      { title: 'Adopt 3 plant-based / millet-rich meals per week', saveKg: 18.0 },
+      { title: 'Source local Maharashtra seasonal produce', saveKg: 10.5 },
+      { title: 'Eliminate plate food waste via portion planning', saveKg: 13.0 },
+      { title: 'Swap dairy milk for oat/soy alternatives twice weekly', saveKg: 7.5 },
+    ],
+    'Solid Waste': [
+      { title: 'Segregate wet kitchen waste for campus composting', saveKg: 15.0 },
+      { title: 'Carry reusable steel bottle & cloth bag to college', saveKg: 9.0 },
+      { title: 'Recycle dry paper, cardboard & e-waste separately', saveKg: 7.5 },
+      { title: 'Switch to digital notes instead of printed handouts', saveKg: 6.0 },
+    ],
+  };
+  return catalog[topDriverName] || catalog.Transport;
 }
