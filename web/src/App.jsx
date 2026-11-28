@@ -42,6 +42,9 @@ import {
   FileText,
   ExternalLink,
   X,
+  Recycle,
+  Scale,
+  Cpu,
 } from 'lucide-react';
 import { supabase } from './supabaseClient';
 import { calculateDailyFootprint, getRecommendations } from './carbonEngine';
@@ -116,7 +119,7 @@ function computeHaversineKm(lat1, lon1, lat2, lon2) {
 }
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState('dashboard'); // 'dashboard' | 'offsets' | 'squads' | 'support' | 'admin'
+  const [activeTab, setActiveTab] = useState('dashboard'); // 'dashboard' | 'material3r' | 'offsets' | 'squads' | 'support' | 'admin'
   const [session, setSession] = useState(null);
   const [userEmail, setUserEmail] = useState('');
   const [squadName, setSquadName] = useState('MITAOE SE-A');
@@ -140,7 +143,9 @@ export default function App() {
   const [distanceKm, setDistanceKm] = useState(0);
   const [electricityKwh, setElectricityKwh] = useState(0);
   const [dietType, setDietType] = useState('vegetarian');
-  const [wasteKg, setWasteKg] = useState(0);
+  const [wasteKg, setWasteKg] = useState(0); // Landfill waste (kg)
+  const [recycledKg, setRecycledKg] = useState(0); // Recycled paper/plastic/e-waste (kg)
+  const [compostedKg, setCompostedKg] = useState(0); // Reused/composted organic waste (kg)
   const [telemetryFile, setTelemetryFile] = useState(null);
 
   // Enquiry & Support Ticket State
@@ -169,20 +174,69 @@ export default function App() {
   const [chatMessages, setChatMessages] = useState([
     {
       role: 'assistant',
-      text: 'Welcome to EcoPulse Telemetry. Upload a utility bill/report, pick a Pune–Alandi route, or describe your day—I will calculate your CO₂e and log it to Supabase.',
+      text: 'Welcome to EcoPulse Telemetry. Log your commute, electricity, 3R waste recovery, or upload a bill—I will compute your Material Balance and sync to Supabase.',
     },
   ]);
   const [chatInput, setChatInput] = useState('');
   const [chatLoading, setChatLoading] = useState(false);
   const chatEndRef = useRef(null);
 
-  const stats = calculateDailyFootprint({
+  const baseStats = calculateDailyFootprint({
     transportMode,
     distanceKm,
     electricityKwh,
     dietType,
     wasteKg,
   });
+
+  // Head 1: 3R Diversion & Avoided Methane Credit (0.45 kg CO2e saved per kg diverted)
+  const totalWasteGenerated =
+    Number(wasteKg) + Number(recycledKg) + Number(compostedKg);
+  const divertedWasteKg = Number(recycledKg) + Number(compostedKg);
+  const diversionRatePct =
+    totalWasteGenerated > 0
+      ? Math.round((divertedWasteKg / totalWasteGenerated) * 100)
+      : 0;
+  const threeRSavingsCo2 = Number((divertedWasteKg * 0.45).toFixed(2));
+  const netDailyCo2 = Math.max(
+    0,
+    Number((baseStats.totalDaily - threeRSavingsCo2).toFixed(2))
+  );
+  const netMonthlyEstimate = Number((netDailyCo2 * 30).toFixed(1));
+  const netTreesNeeded = Math.max(1, Math.ceil((netDailyCo2 * 365) / 21));
+
+  // Head 2: Material Balance Equation Components (kg/day equivalent)
+  const inputFuelMassEq = Number((Number(distanceKm) * 0.065).toFixed(2));
+  const inputGridCoalEq = Number((Number(electricityKwh) * 0.48).toFixed(2));
+  const inputFoodSolidMass = Number((1.4 + totalWasteGenerated).toFixed(2));
+  const totalMaterialInput = Number(
+    (inputFuelMassEq + inputGridCoalEq + inputFoodSolidMass).toFixed(2)
+  );
+  const sinkOffsetDaily = Number((pledgedKg / 30).toFixed(2));
+  const netResidualAccumulation = Math.max(
+    0,
+    Number((netDailyCo2 - sinkOffsetDaily).toFixed(2))
+  );
+
+  // Head 3: UN SDG 11, 12, 13 Compliance Score (0-100%)
+  const sdg11Score =
+    transportMode === 'walk_cycle' || transportMode === 'metro_bus' ? 100 : 55;
+  const sdg12Score =
+    totalWasteGenerated === 0 ? 80 : Math.min(100, 40 + diversionRatePct);
+  const sdg13Score =
+    netDailyCo2 <= 3.3
+      ? 100
+      : Math.max(20, Math.round((3.3 / Math.max(0.1, netDailyCo2)) * 100));
+  const overallSdgScore = Math.round(
+    (sdg11Score + sdg12Score + sdg13Score) / 3
+  );
+
+  const stats = {
+    ...baseStats,
+    totalDaily: netDailyCo2,
+    monthlyEstimate: netMonthlyEstimate,
+    treesNeeded: netTreesNeeded,
+  };
 
   const recommendations = getRecommendations(stats.topDriver.name);
   const simulatedSavings = recommendations.reduce(
@@ -370,8 +424,8 @@ export default function App() {
       } else {
         setStatusMsg(
           attachment.name
-            ? `Synced with attached document (${attachment.name})!`
-            : 'Synced to Supabase Telemetry!'
+            ? `Synced (${stats.totalDaily.toFixed(2)} kg net CO₂e) with ${attachment.name}!`
+            : `Synced (${stats.totalDaily.toFixed(2)} kg net CO₂e, 3R Diversion: ${diversionRatePct}%)!`
         );
         setTelemetryFile(null);
         checkUserRole(activeEmail);
@@ -554,6 +608,9 @@ export default function App() {
             electricityKwh: Number(electricityKwh),
             dietType,
             wasteKg: Number(wasteKg),
+            recycledKg: Number(recycledKg),
+            compostedKg: Number(compostedKg),
+            diversionRatePct,
             totalDaily: stats.totalDaily,
             monthlyEstimate: stats.monthlyEstimate,
             topDriver: stats.topDriver.name,
@@ -635,14 +692,15 @@ export default function App() {
       '   ECOPULSE CAMPUS CLIMATE ACTION CERTIFICATE',
       '   MIT Academy of Engineering (MITAOE), Alandi, Pune',
       '====================================================',
-      `Issued To      : ${name}`,
-      `Access Role    : ${userRole.toUpperCase()}`,
-      `Squad          : ${squadName}`,
-      `Daily Output   : ${stats.totalDaily.toFixed(2)} kg CO2e/day`,
-      `Green Streak   : ${greenStreak} low-carbon days`,
-      `Trees Offset   : ${stats.treesNeeded} mature trees/year`,
-      `UN SDG Goal    : SDG 13 (Climate Action) & SDG 12`,
-      `Verified On    : ${new Date().toLocaleDateString()}`,
+      `Issued To       : ${name}`,
+      `Access Role     : ${userRole.toUpperCase()}`,
+      `Squad           : ${squadName}`,
+      `Net Daily CO2e  : ${stats.totalDaily.toFixed(2)} kg CO2e/day`,
+      `3R Diversion    : ${diversionRatePct}% (${divertedWasteKg.toFixed(2)} kg recovered)`,
+      `UN SDG Score    : ${overallSdgScore}% (SDG 11, 12, 13)`,
+      `Green Streak    : ${greenStreak} low-carbon days`,
+      `Trees Offset    : ${stats.treesNeeded} mature trees/year`,
+      `Verified On     : ${new Date().toLocaleDateString()}`,
       '====================================================',
     ].join('\n');
 
@@ -655,7 +713,6 @@ export default function App() {
     URL.revokeObjectURL(url);
   }
 
-  // Personal vs. Campus-Wide Filtering
   const activeEmailLower = (session?.user?.email || userEmail).trim().toLowerCase();
   const personalLogs = logs.filter(
     (r) => (r.user_email || '').toLowerCase() === activeEmailLower
@@ -685,10 +742,8 @@ export default function App() {
       unlocked: greenStreak >= 3,
     },
     {
-      name: 'Zero-Motorized Commuter',
-      unlocked: personalLogs.some(
-        (l) => l.transport_mode === 'walk_cycle' || l.transport_mode === 'metro_bus'
-      ),
+      name: '3R Waste Champion (≥50%)',
+      unlocked: diversionRatePct >= 50 && divertedWasteKg > 0,
     },
   ];
 
@@ -752,6 +807,7 @@ export default function App() {
 
   const navItems = [
     { id: 'dashboard', label: 'Dashboard & AI Coach', icon: LayoutGrid },
+    { id: 'material3r', label: '3Rs & Material Balance', icon: Scale },
     { id: 'offsets', label: 'Climate Offsets Hub', icon: Leaf },
     { id: 'squads', label: 'MITAOE Squads', icon: Users },
     { id: 'support', label: 'Enquiry & Support', icon: LifeBuoy },
@@ -793,7 +849,7 @@ export default function App() {
           <div className="hidden md:flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#102034] border border-[#26364a] text-xs">
             <span className="w-2 h-2 rounded-full bg-[#4edea3] animate-pulse" />
             <span>
-              Today:{' '}
+              Net Today:{' '}
               <strong className="text-[#4edea3]">
                 {stats.totalDaily.toFixed(2)}
               </strong>{' '}
@@ -894,7 +950,7 @@ export default function App() {
               <div className="flex justify-between items-start">
                 <div>
                   <span className="text-[10px] uppercase tracking-wider text-[#86948a]">
-                    Daily Carbon Output
+                    Net Daily Carbon Output
                   </span>
                   <p
                     className="text-3xl font-bold text-[#4edea3] mt-1"
@@ -902,7 +958,9 @@ export default function App() {
                   >
                     {stats.totalDaily.toFixed(2)}
                   </p>
-                  <span className="text-xs text-[#bbcabf]">kg CO₂e / day</span>
+                  <span className="text-xs text-[#bbcabf]">
+                    kg CO₂e/day (-{threeRSavingsCo2} kg 3R credit)
+                  </span>
                 </div>
                 <div className="w-9 h-9 rounded-lg bg-[#4edea3]/10 text-[#4edea3] flex items-center justify-center">
                   <CloudUpload className="w-5 h-5" />
@@ -920,27 +978,27 @@ export default function App() {
               <div className="flex justify-between items-start">
                 <div>
                   <span className="text-[10px] uppercase tracking-wider text-[#86948a]">
-                    Offset &amp; Reduction Coverage
+                    3R Waste Diversion &amp; SDG Score
                   </span>
                   <p
                     className="text-3xl font-bold text-white mt-1"
                     style={{ fontFamily: "'Space Grotesk', sans-serif" }}
                   >
-                    {offsetCoveragePct}%
+                    {diversionRatePct}%
                   </p>
                   <span className="text-xs text-[#bbcabf]">
-                    {stats.monthlyEstimate.toFixed(1)} kg/mo est.
+                    UN SDG Compliance: {overallSdgScore}%
                   </span>
                 </div>
                 <div className="w-9 h-9 rounded-lg bg-[#4edea3]/10 text-[#4edea3] flex items-center justify-center">
-                  <ShieldCheck className="w-5 h-5" />
+                  <Recycle className="w-5 h-5" />
                 </div>
               </div>
               <div className="mt-3 pt-2 border-t border-[#1b2b3f] flex justify-between text-[11px]">
                 <span className="text-[#4edea3]">
-                  -{simulatedSavings.toFixed(1)} kg simulated
+                  {divertedWasteKg.toFixed(2)} kg recovered
                 </span>
-                <span className="text-[#bbcabf]">India Avg: 160 kg</span>
+                <span className="text-[#bbcabf]">SDG 11 • 12 • 13</span>
               </div>
             </div>
 
@@ -1007,7 +1065,7 @@ export default function App() {
                 >
                   <div className="flex items-center justify-between border-b border-[#1b2b3f] pb-3">
                     <h2 className="text-sm font-bold text-white">
-                      Quick Emission Telemetry Logger
+                      Quick Emission &amp; 3R Telemetry Logger
                     </h2>
                     <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#4edea3]/15 text-[#4edea3] font-bold">
                       Supabase Sync
@@ -1131,35 +1189,73 @@ export default function App() {
                     </div>
                     <div>
                       <label className="flex items-center gap-1 text-[11px] text-[#bbcabf] mb-1">
-                        <Trash2 className="w-3.5 h-3.5 text-[#ff6b6b]" /> Waste
-                        (kg)
+                        <Utensils className="w-3.5 h-3.5 text-[#9ddf2e]" /> Diet
+                        Profile
                       </label>
-                      <input
-                        type="number"
-                        min="0"
-                        step="0.1"
-                        value={wasteKg}
-                        onChange={(e) => setWasteKg(e.target.value)}
+                      <select
+                        value={dietType}
+                        onChange={(e) => setDietType(e.target.value)}
                         className="w-full bg-[#0b1c30] border border-[#26364a] rounded-lg px-3 py-2 text-xs text-white"
-                      />
+                      >
+                        <option value="vegan">Vegan (1.5 kg)</option>
+                        <option value="vegetarian">Vegetarian (2.1 kg)</option>
+                        <option value="mixed">Mixed (3.3 kg)</option>
+                        <option value="heavy_meat">High Meat (4.8 kg)</option>
+                      </select>
                     </div>
                   </div>
 
-                  <div>
-                    <label className="flex items-center gap-1 text-[11px] text-[#bbcabf] mb-1">
-                      <Utensils className="w-3.5 h-3.5 text-[#9ddf2e]" /> Diet
-                      Profile
-                    </label>
-                    <select
-                      value={dietType}
-                      onChange={(e) => setDietType(e.target.value)}
-                      className="w-full bg-[#0b1c30] border border-[#26364a] rounded-lg px-3 py-2 text-xs text-white"
-                    >
-                      <option value="vegan">Vegan (1.5 kg)</option>
-                      <option value="vegetarian">Vegetarian (2.1 kg)</option>
-                      <option value="mixed">Mixed (3.3 kg)</option>
-                      <option value="heavy_meat">High Meat (4.8 kg)</option>
-                    </select>
+                  {/* Head 1: Reduce, Reuse, Recycle (3R Waste Segregation) */}
+                  <div className="p-3 rounded-lg bg-[#0b1c30] border border-[#26364a] space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="flex items-center gap-1 text-[11px] font-semibold text-[#9ddf2e]">
+                        <Recycle className="w-3.5 h-3.5" /> 3R Solid Waste Segregation (kg)
+                      </span>
+                      <span className="text-[10px] font-bold text-[#4edea3]">
+                        Diversion: {diversionRatePct}%
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2">
+                      <div>
+                        <label className="block text-[10px] text-[#ff6b6b] mb-1">
+                          Landfill (kg)
+                        </label>
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.1"
+                          value={wasteKg}
+                          onChange={(e) => setWasteKg(e.target.value)}
+                          className="w-full bg-[#102034] border border-[#26364a] rounded px-2 py-1.5 text-xs text-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] text-[#4edea3] mb-1">
+                          Recycled (kg)
+                        </label>
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.1"
+                          value={recycledKg}
+                          onChange={(e) => setRecycledKg(e.target.value)}
+                          className="w-full bg-[#102034] border border-[#26364a] rounded px-2 py-1.5 text-xs text-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] text-[#9ddf2e] mb-1">
+                          Reused/Compost
+                        </label>
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.1"
+                          value={compostedKg}
+                          onChange={(e) => setCompostedKg(e.target.value)}
+                          className="w-full bg-[#102034] border border-[#26364a] rounded px-2 py-1.5 text-xs text-white"
+                        />
+                      </div>
+                    </div>
                   </div>
 
                   {/* Upload Bill / Report / Supporting Document */}
@@ -1268,7 +1364,7 @@ export default function App() {
                   <div className="px-3 py-2 bg-[#0b1c30] border-t border-[#1b2b3f] flex gap-1.5 overflow-x-auto">
                     {[
                       'I rode my bike 14 km to Alandi & used 3 kWh',
-                      'How can I lower my footprint?',
+                      'Explain my material balance equation',
                     ].map((qp) => (
                       <button
                         key={qp}
@@ -1443,7 +1539,240 @@ export default function App() {
             </div>
           )}
 
-          {/* VIEW 2: CLIMATE OFFSETS HUB */}
+          {/* VIEW 2: 3Rs, MATERIAL BALANCE & SUSTAINABLE DEVELOPMENT LAB (Heads 1-4) */}
+          {activeTab === 'material3r' && (
+            <div className="space-y-6">
+              <div className="rounded-xl bg-[#0b1c30] border border-[#26364a] p-6">
+                <span className="text-[10px] uppercase tracking-widest text-[#4edea3] font-bold">
+                  MITAOE EVS Syllabus Alignment • Heads 1 to 4
+                </span>
+                <h2 className="text-2xl font-bold text-white mt-1">
+                  3R Circularity, Material Balance &amp; SDG Intelligence Lab
+                </h2>
+                <p className="text-xs text-[#bbcabf] mt-1 max-w-3xl">
+                  Real-time conservation-of-mass modeling, 3R waste diversion accounting, UN Sustainable Development Goal scoring, and environmental engineering innovations.
+                </p>
+              </div>
+
+              {/* Head 2: Material Balance Concept Visualizer */}
+              <div className="rounded-xl bg-[#102034] border border-[#26364a] p-6 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#1b2b3f] pb-3">
+                  <div>
+                    <span className="text-[10px] uppercase tracking-widest text-[#ffb95f] font-bold">
+                      Syllabus Head 2 • Pollution Monitoring &amp; Control
+                    </span>
+                    <h3 className="text-base font-bold text-white">
+                      Live Carbon &amp; Resource Material Balance Equation
+                    </h3>
+                  </div>
+                  <span className="text-xs font-mono px-3 py-1 rounded bg-[#0b1c30] border border-[#26364a] text-[#4edea3]">
+                    Input = Output + Recovery + Sink + Accumulation
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+                  <div className="p-4 rounded-xl bg-[#0b1c30] border border-[#26364a]">
+                    <span className="text-[10px] uppercase text-[#86948a]">
+                      1. Resource Mass Input
+                    </span>
+                    <p className="text-2xl font-bold text-white mt-1">
+                      {totalMaterialInput.toFixed(2)} kg
+                    </p>
+                    <p className="text-[11px] text-[#bbcabf] mt-1">
+                      Fuel ({inputFuelMassEq} kg) + Coal Eq ({inputGridCoalEq} kg) + Consumables ({inputFoodSolidMass} kg)
+                    </p>
+                  </div>
+
+                  <div className="p-4 rounded-xl bg-[#0b1c30] border border-[#26364a]">
+                    <span className="text-[10px] uppercase text-[#86948a]">
+                      2. Gross Flue / GHG Output
+                    </span>
+                    <p className="text-2xl font-bold text-[#ffb95f] mt-1">
+                      {baseStats.totalDaily.toFixed(2)} kg
+                    </p>
+                    <p className="text-[11px] text-[#bbcabf] mt-1">
+                      Unmitigated atmospheric CO₂e emission load
+                    </p>
+                  </div>
+
+                  <div className="p-4 rounded-xl bg-[#0b1c30] border border-[#26364a]">
+                    <span className="text-[10px] uppercase text-[#86948a]">
+                      3. 3R Recovery + Offset Sink
+                    </span>
+                    <p className="text-2xl font-bold text-[#4edea3] mt-1">
+                      -{(threeRSavingsCo2 + sinkOffsetDaily).toFixed(2)} kg
+                    </p>
+                    <p className="text-[11px] text-[#bbcabf] mt-1">
+                      3R Credit ({threeRSavingsCo2} kg) + Sinks ({sinkOffsetDaily} kg/day)
+                    </p>
+                  </div>
+
+                  <div className="p-4 rounded-xl bg-[#0b1c30] border border-[#4edea3]/40">
+                    <span className="text-[10px] uppercase text-[#9ddf2e] font-bold">
+                      4. Net Residual Accumulation
+                    </span>
+                    <p className="text-2xl font-bold text-[#9ddf2e] mt-1">
+                      {netResidualAccumulation.toFixed(2)} kg
+                    </p>
+                    <p className="text-[11px] text-[#bbcabf] mt-1">
+                      {netResidualAccumulation <= 3.3
+                        ? 'Within UN Carbon Neutrality Budget'
+                        : 'Exceeds 3.30 kg/day planetary boundary'}
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Head 1 (3Rs) & Head 3 (Sustainable Development) */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <div className="rounded-xl bg-[#102034] border border-[#26364a] p-5 space-y-4">
+                  <div>
+                    <span className="text-[10px] uppercase tracking-widest text-[#9ddf2e] font-bold">
+                      Syllabus Head 1 • Reduce, Reuse, Recycle
+                    </span>
+                    <h3 className="text-base font-bold text-white mt-0.5">
+                      Circular Waste Diversion Breakdown
+                    </h3>
+                  </div>
+
+                  <div className="space-y-3">
+                    <div>
+                      <div className="flex justify-between text-xs mb-1">
+                        <span className="text-[#bbcabf]">
+                          3R Diversion Efficiency (Recycled + Composted/Reused)
+                        </span>
+                        <span className="font-bold text-[#4edea3]">
+                          {diversionRatePct}% ({divertedWasteKg.toFixed(2)} / {totalWasteGenerated.toFixed(2)} kg)
+                        </span>
+                      </div>
+                      <div className="w-full h-2.5 bg-[#0b1c30] rounded-full overflow-hidden">
+                        <div
+                          className="h-2.5 bg-[#4edea3]"
+                          style={{ width: `${diversionRatePct}%` }}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-2 pt-2 text-center">
+                      <div className="p-3 rounded-lg bg-[#0b1c30]">
+                        <p className="text-[10px] text-[#86948a]">REDUCE</p>
+                        <p className="text-sm font-bold text-white mt-1">
+                          {simulatedSavings.toFixed(1)} kg
+                        </p>
+                        <p className="text-[10px] text-[#bbcabf]">Monthly avoided</p>
+                      </div>
+                      <div className="p-3 rounded-lg bg-[#0b1c30]">
+                        <p className="text-[10px] text-[#86948a]">REUSE/COMPOST</p>
+                        <p className="text-sm font-bold text-[#9ddf2e] mt-1">
+                          {Number(compostedKg).toFixed(2)} kg
+                        </p>
+                        <p className="text-[10px] text-[#bbcabf]">Organic recovery</p>
+                      </div>
+                      <div className="p-3 rounded-lg bg-[#0b1c30]">
+                        <p className="text-[10px] text-[#86948a]">RECYCLE</p>
+                        <p className="text-sm font-bold text-[#4edea3] mt-1">
+                          {Number(recycledKg).toFixed(2)} kg
+                        </p>
+                        <p className="text-[10px] text-[#bbcabf]">Material loop</p>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="rounded-xl bg-[#102034] border border-[#26364a] p-5 space-y-4">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <span className="text-[10px] uppercase tracking-widest text-[#4edea3] font-bold">
+                        Syllabus Head 3 • Sustainable Development
+                      </span>
+                      <h3 className="text-base font-bold text-white mt-0.5">
+                        UN SDG Campus Alignment Matrix
+                      </h3>
+                    </div>
+                    <span className="px-3 py-1 rounded-full bg-[#4edea3]/15 text-[#4edea3] text-xs font-bold">
+                      Overall: {overallSdgScore}%
+                    </span>
+                  </div>
+
+                  <div className="space-y-3 text-xs">
+                    <div className="p-3 rounded-lg bg-[#0b1c30] flex items-center justify-between">
+                      <div>
+                        <p className="font-bold text-white">
+                          SDG 11: Sustainable Cities &amp; Commutes
+                        </p>
+                        <p className="text-[11px] text-[#86948a]">
+                          Active/Public Transit adoption (PMPML, Metro, Walk/Cycle)
+                        </p>
+                      </div>
+                      <span className="font-bold text-[#4edea3]">{sdg11Score}%</span>
+                    </div>
+
+                    <div className="p-3 rounded-lg bg-[#0b1c30] flex items-center justify-between">
+                      <div>
+                        <p className="font-bold text-white">
+                          SDG 12: Responsible Consumption &amp; Production
+                        </p>
+                        <p className="text-[11px] text-[#86948a]">
+                          3R Waste segregation &amp; landfill diversion efficiency
+                        </p>
+                      </div>
+                      <span className="font-bold text-[#9ddf2e]">{sdg12Score}%</span>
+                    </div>
+
+                    <div className="p-3 rounded-lg bg-[#0b1c30] flex items-center justify-between">
+                      <div>
+                        <p className="font-bold text-white">
+                          SDG 13: Climate Action
+                        </p>
+                        <p className="text-[11px] text-[#86948a]">
+                          Adherence to 3.30 kg CO₂e/day Paris Agreement target
+                        </p>
+                      </div>
+                      <span className="font-bold text-[#ffb95f]">{sdg13Score}%</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Head 4: Environmental Innovations Architecture */}
+              <div className="rounded-xl bg-[#102034] border border-[#26364a] p-5 space-y-3">
+                <div className="flex items-center gap-2">
+                  <Cpu className="w-4 h-4 text-[#4edea3]" />
+                  <span className="text-[10px] uppercase tracking-widest text-[#4edea3] font-bold">
+                    Syllabus Head 4 • Environmental Innovations
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs">
+                  <div className="p-3.5 rounded-lg bg-[#0b1c30] border border-[#26364a]">
+                    <p className="font-bold text-white">1. Gemini AI NLP Logger</p>
+                    <p className="text-[11px] text-[#bbcabf] mt-1">
+                      Converts conversational English commute/utility logs into structured CEA-calibrated emissions.
+                    </p>
+                  </div>
+                  <div className="p-3.5 rounded-lg bg-[#0b1c30] border border-[#26364a]">
+                    <p className="font-bold text-white">2. Haversine GPS Telemetry</p>
+                    <p className="text-[11px] text-[#bbcabf] mt-1">
+                      Computes live road-adjusted commute distance to MITAOE Alandi without manual guesswork.
+                    </p>
+                  </div>
+                  <div className="p-3.5 rounded-lg bg-[#0b1c30] border border-[#26364a]">
+                    <p className="font-bold text-white">3. Cloud Audit Evidence Vault</p>
+                    <p className="text-[11px] text-[#bbcabf] mt-1">
+                      Links MSEDCL bills and receipts directly to emission entries in Supabase Storage.
+                    </p>
+                  </div>
+                  <div className="p-3.5 rounded-lg bg-[#0b1c30] border border-[#26364a]">
+                    <p className="font-bold text-white">4. Admin → Users Governance</p>
+                    <p className="text-[11px] text-[#bbcabf] mt-1">
+                      Hierarchical campus carbon cap monitoring, outlier detection, and ticket resolution.
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* VIEW 3: CLIMATE OFFSETS HUB */}
           {activeTab === 'offsets' && (
             <div className="space-y-6">
               <div className="rounded-xl bg-[#0b1c30] border border-[#26364a] p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
@@ -1557,7 +1886,7 @@ export default function App() {
             </div>
           )}
 
-          {/* VIEW 3: MITAOE SQUAD LEADERBOARD */}
+          {/* VIEW 4: MITAOE SQUAD LEADERBOARD */}
           {activeTab === 'squads' && (
             <div className="rounded-xl bg-[#102034] border border-[#26364a] p-6 space-y-4">
               <div>
@@ -1615,7 +1944,7 @@ export default function App() {
             </div>
           )}
 
-          {/* VIEW 4: ENQUIRY & SUPPORT TICKET DESK */}
+          {/* VIEW 5: ENQUIRY & SUPPORT TICKET DESK */}
           {activeTab === 'support' && (
             <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
               <div className="xl:col-span-5">
@@ -1669,8 +1998,8 @@ export default function App() {
                       <option value="Campus Environmental Complaint">
                         Campus Environmental Complaint (Waste / Dust / Energy)
                       </option>
-                      <option value="General EVS Project Enquiry">
-                        General EVS Project Enquiry
+                      <option value="Competition / NGO Certificate Submission">
+                        Competition / NGO Certificate Submission
                       </option>
                     </select>
                   </div>
@@ -1703,7 +2032,6 @@ export default function App() {
                     />
                   </div>
 
-                  {/* Ticket Evidence / Document Attachment */}
                   <div className="p-3 rounded-lg bg-[#0b1c30] border border-dashed border-[#4edea3]/40 flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 overflow-hidden">
                       <Paperclip className="w-4 h-4 text-[#4edea3] shrink-0" />
@@ -1711,7 +2039,7 @@ export default function App() {
                         <p className="text-[11px] font-semibold text-white truncate">
                           {ticketFile
                             ? ticketFile.name
-                            : 'Attach Screenshot, Report, or Bill'}
+                            : 'Attach Screenshot, Report, or Certificate'}
                         </p>
                         <p className="text-[10px] text-[#86948a]">
                           Optional supporting evidence (PDF, Image, Doc)
@@ -1756,7 +2084,6 @@ export default function App() {
                 </form>
               </div>
 
-              {/* Ticket Tracker List */}
               <div className="xl:col-span-7 rounded-xl bg-[#102034] border border-[#26364a] p-5 space-y-4">
                 <div className="flex items-center justify-between border-b border-[#1b2b3f] pb-3">
                   <div>
@@ -1858,7 +2185,7 @@ export default function App() {
             </div>
           )}
 
-          {/* VIEW 5: ADMIN GOVERNANCE (Admin -> Users Hierarchy + Budget + Outliers) */}
+          {/* VIEW 6: ADMIN GOVERNANCE */}
           {activeTab === 'admin' && userRole === 'admin' && (
             <div className="space-y-6">
               <div className="rounded-xl bg-[#0b1c30] border border-[#26364a] p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
@@ -1888,7 +2215,6 @@ export default function App() {
                 </div>
               )}
 
-              {/* Campus Monthly Carbon Budget & Outlier Alert Banner */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="rounded-xl bg-[#102034] border border-[#26364a] p-5 space-y-3">
                   <div className="flex items-center justify-between">
@@ -1937,7 +2263,6 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Assign / Promote User Form */}
               <form
                 onSubmit={handleAddOrUpdateUser}
                 className="rounded-xl bg-[#102034] border border-[#26364a] p-5 space-y-4"
@@ -1982,7 +2307,6 @@ export default function App() {
                 </div>
               </form>
 
-              {/* Hierarchical User Role Table */}
               <div className="rounded-xl bg-[#102034] border border-[#26364a] p-5 space-y-3">
                 <h3 className="text-sm font-bold text-white">
                   Registered Hierarchy ({allUsers.length} Accounts)
@@ -2038,7 +2362,6 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Campus-Wide Activity Audit Table */}
               <div className="rounded-xl bg-[#102034] border border-[#26364a] p-5 space-y-3">
                 <h3 className="text-sm font-bold text-white">
                   Campus-Wide Telemetry Audit Log ({logs.length} Entries)
