@@ -29,7 +29,6 @@ import {
   Car,
   Zap,
   Utensils,
-  Trash2,
   Download,
   UserPlus,
   FileSpreadsheet,
@@ -171,14 +170,15 @@ export default function App() {
   });
   const [pledgedKg, setPledgedKg] = useState(0);
 
-  // Conversational AI Chat State
+  // Conversational AI Chat State (with Multimodal Image/File Attachment)
   const [chatMessages, setChatMessages] = useState([
     {
       role: 'assistant',
-      text: 'Welcome to EcoPulse Telemetry. Log your commute, electricity, 3R waste recovery, or upload a bill—I will compute your Material Balance and sync to Supabase.',
+      text: 'Welcome to EcoPulse Telemetry. Log your commute, electricity, 3R waste recovery, or upload a product photo/bill—I will check if it is reusable/recyclable or add it to your daily log.',
     },
   ]);
   const [chatInput, setChatInput] = useState('');
+  const [chatFile, setChatFile] = useState(null);
   const [chatLoading, setChatLoading] = useState(false);
   const chatEndRef = useRef(null);
 
@@ -249,10 +249,6 @@ export default function App() {
     (sum, row) => sum + Number(row.total_co2_kg || 0),
     0
   );
-  const offsetCoveragePct =
-    stats.monthlyEstimate > 0
-      ? Math.min(100, Math.round(((simulatedSavings + pledgedKg) / stats.monthlyEstimate) * 100))
-      : 100;
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -583,14 +579,52 @@ export default function App() {
     document.body.removeChild(link);
   }
 
+  function handleChatFileSelect(e) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) {
+      alert('Please select an image or PDF smaller than 5 MB.');
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = reader.result || '';
+      const base64Data = String(result).split(',')[1];
+      setChatFile({
+        file,
+        previewUrl: file.type.startsWith('image/') ? result : null,
+        base64Data,
+        mimeType: file.type || 'image/jpeg',
+        name: file.name,
+      });
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  }
+
   async function handleSendChat(e, quickPrompt = null) {
     if (e) e.preventDefault();
-    const textToSend = (quickPrompt || chatInput).trim();
-    if (!textToSend || chatLoading) return;
+    const rawText = (quickPrompt || chatInput).trim();
+    if ((!rawText && !chatFile) || chatLoading) return;
 
-    const updatedHistory = [...chatMessages, { role: 'user', text: textToSend }];
+    const displayUserText = chatFile
+      ? `${rawText || 'Check if this item is reusable/recyclable'}\n📎 Attached: ${chatFile.name}`
+      : rawText;
+
+    const updatedHistory = [...chatMessages, { role: 'user', text: displayUserText }];
     setChatMessages(updatedHistory);
+
+    const pendingAttachment = chatFile
+      ? {
+        base64Data: chatFile.base64Data,
+        mimeType: chatFile.mimeType,
+        fileName: chatFile.name,
+      }
+      : null;
+
     setChatInput('');
+    setChatFile(null);
     setChatLoading(true);
 
     try {
@@ -603,6 +637,7 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           messages: apiHistory,
+          attachment: pendingAttachment,
           context: {
             transportMode,
             distanceKm: Number(distanceKm),
@@ -626,13 +661,29 @@ export default function App() {
 
       if (data.shouldLog && data.extractedLog) {
         const log = data.extractedLog;
-        setTransportMode(log.transportMode);
-        setDistanceKm(log.distanceKm);
-        setElectricityKwh(log.electricityKwh);
-        setDietType(log.dietType);
-        setWasteKg(log.wasteKg);
+        setTransportMode(log.transportMode || transportMode);
+        setDistanceKm(log.distanceKm ?? distanceKm);
+        setElectricityKwh(log.electricityKwh ?? electricityKwh);
+        setDietType(log.dietType || dietType);
+        setWasteKg(log.wasteKg ?? wasteKg);
+        if (log.recycledKg !== undefined) setRecycledKg(log.recycledKg);
+        if (log.compostedKg !== undefined) setCompostedKg(log.compostedKg);
 
-        const freshStats = calculateDailyFootprint(log);
+        const freshBase = calculateDailyFootprint({
+          transportMode: log.transportMode || transportMode,
+          distanceKm: log.distanceKm ?? distanceKm,
+          electricityKwh: log.electricityKwh ?? electricityKwh,
+          dietType: log.dietType || dietType,
+          wasteKg: log.wasteKg ?? wasteKg,
+        });
+        const diverted =
+          Number(log.recycledKg ?? recycledKg) +
+          Number(log.compostedKg ?? compostedKg);
+        const netFreshCo2 = Math.max(
+          0,
+          Number((freshBase.totalDaily - diverted * 0.45).toFixed(2))
+        );
+
         const activeEmail = (session?.user?.email || userEmail).trim().toLowerCase();
 
         if (activeEmail) {
@@ -640,21 +691,21 @@ export default function App() {
             {
               user_email: activeEmail,
               squad_name: squadName,
-              transport_mode: log.transportMode,
-              distance_km: Number(log.distanceKm),
-              electricity_kwh: Number(log.electricityKwh),
-              diet_type: log.dietType,
-              waste_kg: Number(log.wasteKg),
-              total_co2_kg: freshStats.totalDaily,
+              transport_mode: log.transportMode || transportMode,
+              distance_km: Number(log.distanceKm ?? distanceKm),
+              electricity_kwh: Number(log.electricityKwh ?? electricityKwh),
+              diet_type: log.dietType || dietType,
+              waste_kg: Number(log.wasteKg ?? wasteKg),
+              total_co2_kg: netFreshCo2,
             },
           ]);
 
           if (!error) {
-            assistantReply += `\n\n✅ Auto-logged (${freshStats.totalDaily.toFixed(2)} kg CO₂e) to ${squadName}.`;
+            assistantReply += `\n\n✅ Auto-logged (${netFreshCo2.toFixed(2)} kg net CO₂e) to ${squadName}.`;
             fetchRealLogs();
           }
         } else {
-          assistantReply += `\n\nℹ️ Calculator updated (${freshStats.totalDaily.toFixed(2)} kg CO₂e). Sign in or enter email to auto-save!`;
+          assistantReply += `\n\nℹ️ Calculator updated (${netFreshCo2.toFixed(2)} kg net CO₂e). Sign in or enter email to auto-save!`;
         }
       }
 
@@ -896,8 +947,8 @@ export default function App() {
                   key={nav.id}
                   onClick={() => setActiveTab(nav.id)}
                   className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold transition ${active
-                    ? 'bg-[#10b981] text-[#002113] font-bold shadow-md'
-                    : 'text-[#bbcabf] hover:bg-[#1b2b3f] hover:text-white'
+                      ? 'bg-[#10b981] text-[#002113] font-bold shadow-md'
+                      : 'text-[#bbcabf] hover:bg-[#1b2b3f] hover:text-white'
                     }`}
                 >
                   <Icon className="w-4 h-4" />
@@ -919,8 +970,8 @@ export default function App() {
                 <div
                   key={b.name}
                   className={`text-[11px] px-2 py-1 rounded border ${b.unlocked
-                    ? 'bg-[#4edea3]/10 border-[#4edea3]/30 text-[#4edea3]'
-                    : 'bg-[#0b1c30] border-[#1b2b3f] text-[#86948a]'
+                      ? 'bg-[#4edea3]/10 border-[#4edea3]/30 text-[#4edea3]'
+                      : 'bg-[#0b1c30] border-[#1b2b3f] text-[#86948a]'
                     }`}
                 >
                   {b.unlocked ? '✓ ' : '○ '}
@@ -939,8 +990,8 @@ export default function App() {
                 key={t.id}
                 onClick={() => setActiveTab(t.id)}
                 className={`px-3.5 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap ${activeTab === t.id
-                  ? 'bg-[#4edea3] text-[#003824]'
-                  : 'bg-[#102034] text-[#bbcabf]'
+                    ? 'bg-[#4edea3] text-[#003824]'
+                    : 'bg-[#102034] text-[#bbcabf]'
                   }`}
               >
                 {t.label}
@@ -1316,7 +1367,7 @@ export default function App() {
                   )}
                 </form>
 
-                {/* Conversational Gemini AI Auto-Logger */}
+                {/* Conversational Gemini AI Auto-Logger (with Product Image / File Upload) */}
                 <div className="rounded-xl bg-[#102034] border border-[#26364a] overflow-hidden flex flex-col">
                   <div className="bg-[#0b1c30] px-4 py-3 border-b border-[#26364a] flex items-center justify-between">
                     <div className="flex items-center gap-2">
@@ -1326,7 +1377,7 @@ export default function App() {
                       </span>
                     </div>
                     <span className="text-[10px] text-[#4edea3] uppercase tracking-wider">
-                      Gemini 3.5
+                      Gemini Vision
                     </span>
                   </div>
 
@@ -1344,8 +1395,8 @@ export default function App() {
                         )}
                         <div
                           className={`max-w-[82%] px-3 py-2 rounded-xl text-xs leading-relaxed whitespace-pre-line ${m.role === 'user'
-                            ? 'bg-[#4edea3] text-[#003824] font-medium'
-                            : 'bg-[#102034] border border-[#26364a] text-[#d3e4fe]'
+                              ? 'bg-[#4edea3] text-[#003824] font-medium'
+                              : 'bg-[#102034] border border-[#26364a] text-[#d3e4fe]'
                             }`}
                         >
                           {m.text}
@@ -1368,7 +1419,8 @@ export default function App() {
                   <div className="px-3 py-2 bg-[#0b1c30] border-t border-[#1b2b3f] flex gap-1.5 overflow-x-auto">
                     {[
                       'I rode my bike 14 km to Alandi & used 3 kWh',
-                      'Explain my material balance equation',
+                      'Is this item reusable or recyclable?',
+                      'Add this to my daily log',
                     ].map((qp) => (
                       <button
                         key={qp}
@@ -1381,21 +1433,67 @@ export default function App() {
                     ))}
                   </div>
 
+                  {/* Selected Image / File Preview Bar */}
+                  {chatFile && (
+                    <div className="px-3 py-2 bg-[#0b1c30] border-t border-[#26364a] flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 overflow-hidden">
+                        {chatFile.previewUrl ? (
+                          <img
+                            src={chatFile.previewUrl}
+                            alt="Preview"
+                            className="w-8 h-8 rounded object-cover border border-[#4edea3]/40 shrink-0"
+                          />
+                        ) : (
+                          <FileText className="w-4 h-4 text-[#4edea3] shrink-0" />
+                        )}
+                        <span className="text-[11px] text-[#d3e4fe] truncate">
+                          {chatFile.name}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setChatFile(null)}
+                        className="p-1 text-[#ffb4ab] hover:bg-[#1b2b3f] rounded"
+                        title="Remove file"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
+
                   <form
                     onSubmit={handleSendChat}
-                    className="p-3 bg-[#102034] border-t border-[#26364a] flex gap-2"
+                    className="p-3 bg-[#102034] border-t border-[#26364a] flex items-center gap-2"
                   >
+                    <label
+                      title="Upload product photo, bill, or file"
+                      className="p-2 rounded-lg bg-[#0b1c30] border border-[#26364a] hover:border-[#4edea3] text-[#4edea3] cursor-pointer transition shrink-0"
+                    >
+                      <Paperclip className="w-4 h-4" />
+                      <input
+                        type="file"
+                        accept="image/*,.pdf"
+                        className="hidden"
+                        onChange={handleChatFileSelect}
+                      />
+                    </label>
+
                     <input
                       type="text"
-                      placeholder="Describe your day in plain English..."
+                      placeholder={
+                        chatFile
+                          ? 'Ask "Is this reusable?" or say "Add to my daily log"...'
+                          : 'Describe your day or upload a product photo...'
+                      }
                       value={chatInput}
                       onChange={(e) => setChatInput(e.target.value)}
                       className="flex-1 bg-[#0b1c30] border border-[#26364a] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-[#4edea3]"
                     />
+
                     <button
                       type="submit"
-                      disabled={chatLoading || !chatInput.trim()}
-                      className="p-2 bg-[#4edea3] text-[#003824] rounded-lg font-bold disabled:opacity-50"
+                      disabled={chatLoading || (!chatInput.trim() && !chatFile)}
+                      className="p-2 bg-[#4edea3] text-[#003824] rounded-lg font-bold disabled:opacity-50 shrink-0"
                     >
                       <Send className="w-4 h-4" />
                     </button>
@@ -1547,9 +1645,6 @@ export default function App() {
           {activeTab === 'material3r' && (
             <div className="space-y-6">
               <div className="rounded-xl bg-[#0b1c30] border border-[#26364a] p-6">
-                <span className="text-[10px] uppercase tracking-widest text-[#4edea3] font-bold">
-
-                </span>
                 <h2 className="text-2xl font-bold text-white mt-1">
                   3R Circularity, Material Balance &amp; SDG Intelligence Lab
                 </h2>
@@ -1748,9 +1843,9 @@ export default function App() {
                 </div>
                 <div className="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs">
                   <div className="p-3.5 rounded-lg bg-[#0b1c30] border border-[#26364a]">
-                    <p className="font-bold text-white">1. Gemini AI NLP Logger</p>
+                    <p className="font-bold text-white">1. Gemini Vision 3R Scanner</p>
                     <p className="text-[11px] text-[#bbcabf] mt-1">
-                      Converts conversational English commute/utility logs into structured CEA-calibrated emissions.
+                      Identifies uploaded product photos for reusability/recycling and auto-logs to Supabase.
                     </p>
                   </div>
                   <div className="p-3.5 rounded-lg bg-[#0b1c30] border border-[#26364a]">
@@ -1858,8 +1953,8 @@ export default function App() {
                                   }))
                                 }
                                 className={`px-2 py-1 rounded text-[11px] font-bold ${chosenKg === kg
-                                  ? 'bg-[#4edea3] text-[#003824]'
-                                  : 'bg-[#1b2b3f] text-[#bbcabf]'
+                                    ? 'bg-[#4edea3] text-[#003824]'
+                                    : 'bg-[#1b2b3f] text-[#bbcabf]'
                                   }`}
                               >
                                 {kg}kg
@@ -2124,10 +2219,10 @@ export default function App() {
                           </div>
                           <span
                             className={`text-[10px] font-bold uppercase px-2.5 py-0.5 rounded-full ${tk.status === 'resolved'
-                              ? 'bg-[#4edea3]/20 text-[#4edea3]'
-                              : tk.status === 'in_progress'
-                                ? 'bg-[#ffb95f]/20 text-[#ffb95f]'
-                                : 'bg-[#ff6b6b]/20 text-[#ffb4ab]'
+                                ? 'bg-[#4edea3]/20 text-[#4edea3]'
+                                : tk.status === 'in_progress'
+                                  ? 'bg-[#ffb95f]/20 text-[#ffb95f]'
+                                  : 'bg-[#ff6b6b]/20 text-[#ffb4ab]'
                               }`}
                           >
                             {tk.status.replace('_', ' ')}
@@ -2334,8 +2429,8 @@ export default function App() {
                           <td className="py-2.5 pr-4">
                             <span
                               className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${u.role === 'admin'
-                                ? 'bg-[#ffb95f]/20 text-[#ffb95f]'
-                                : 'bg-[#4edea3]/15 text-[#4edea3]'
+                                  ? 'bg-[#ffb95f]/20 text-[#ffb95f]'
+                                  : 'bg-[#4edea3]/15 text-[#4edea3]'
                                 }`}
                             >
                               {u.role}
