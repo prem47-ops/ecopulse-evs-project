@@ -48,6 +48,7 @@ import {
 } from 'lucide-react';
 import { supabase } from './supabaseClient';
 import { calculateDailyFootprint, getRecommendations } from './carbonEngine';
+import AutoTranslate from './components/AutoTranslate';
 
 ChartJS.register(
   ArcElement,
@@ -829,7 +830,7 @@ export default function App() {
           </div>
           <div>
             <span
-              className="text-lg font-bold tracking-tight text-[#4edea3]"
+              className="text-lg font-bold tracking-tight text-[#4edea3] notranslate"
               style={{ fontFamily: "'Space Grotesk', sans-serif" }}
             >
               EcoPulse
@@ -841,6 +842,9 @@ export default function App() {
         </div>
 
         <div className="flex items-center gap-3">
+          {/* Auto-Translate Dropdown */}
+          <AutoTranslate />
+
           <div className="hidden xl:flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#102034] border border-[#26364a] text-xs text-[#ffb95f] font-semibold">
             <Flame className="w-3.5 h-3.5" />
             <span>{greenStreak}-Day Green Streak</span>
@@ -853,7 +857,7 @@ export default function App() {
               <strong className="text-[#4edea3]">
                 {stats.totalDaily.toFixed(2)}
               </strong>{' '}
-              / 3.30 kg UN Target
+              / 3.30 <span className="notranslate">kg</span> UN Target
             </span>
           </div>
 
@@ -863,7 +867,7 @@ export default function App() {
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1b2b3f] hover:bg-[#26364a] text-xs font-semibold text-[#d3e4fe] transition"
             >
               <LogOut className="w-3.5 h-3.5 text-[#ffb4ab]" />
-              {session.user.email.split('@')[0]} ({userRole})
+              <span className="notranslate">{session.user.email.split('@')[0]}</span> ({userRole})
             </button>
           ) : (
             <button

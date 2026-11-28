@@ -1,1 +1,68 @@
 @import "tailwindcss";
+
+/* 1. Kill Google's top banner & stop body from shifting down */
+.goog-te-banner-frame.skiptranslate,
+iframe.goog-te-banner-frame,
+.VIpgJd-ZVi9od-ORHb-OEVmcd {
+    display: none !important;
+    visibility: hidden !important;
+}
+
+body {
+    top: 0px !important;
+    position: static !important;
+}
+
+/* 2. Strip extra wrapper text ("Powered by Google") */
+.goog-te-gadget {
+    font-size: 0px !important;
+    line-height: 0 !important;
+    color: transparent !important;
+}
+
+.goog-te-gadget>span {
+    display: none !important;
+}
+
+/* 3. Style the button pill to match your #102034 / #4edea3 navbar */
+.goog-te-gadget-simple {
+    background-color: #102034 !important;
+    border: 1px solid #26364a !important;
+    border-radius: 0.5rem !important;
+    height: 32px !important;
+    padding: 0 10px !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    cursor: pointer !important;
+    transition: border-color 0.15s ease !important;
+}
+
+.goog-te-gadget-simple:hover {
+    border-color: #4edea3 !important;
+}
+
+/* 4. Fix inner text color & remove Google's vertical divider line */
+.goog-te-gadget-simple .VIpgJd-ZVi9od-xl07Ob-lTBxed,
+.goog-te-gadget-simple .goog-te-menu-value {
+    color: #4edea3 !important;
+    font-size: 12px !important;
+    font-weight: 600 !important;
+    line-height: 1 !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    gap: 6px !important;
+    text-decoration: none !important;
+}
+
+.goog-te-gadget-simple .VIpgJd-ZVi9od-xl07Ob-lTBxed span,
+.goog-te-gadget-simple .goog-te-menu-value span {
+    color: #4edea3 !important;
+    border-left: none !important;
+}
+
+/* 5. Hide the default Google icon */
+.goog-te-gadget-icon,
+.goog-te-gadget-simple img {
+    display: none !important;
+}
