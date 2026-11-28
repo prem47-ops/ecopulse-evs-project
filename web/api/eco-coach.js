@@ -1,27 +1,32 @@
-import { GoogleGenAI } from '@google/genai';
-
-const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
-
 export default async function handler(req, res) {
+  res.setHeader('Content-Type', 'application/json');
+
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method Not Allowed' });
   }
 
   try {
-    const { messages = [], context = {}, attachment = null } = req.body;
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) {
+      return res.status(500).json({
+        reply: 'Server config error: GEMINI_API_KEY is missing in Vercel Environment Variables.',
+        shouldLog: false,
+      });
+    }
+
+    const { messages = [], context = {}, attachment = null } = req.body || {};
     const latestUserMsg = messages[messages.length - 1]?.text || '';
 
     const systemInstruction = `You are EcoPulse AI for MIT Academy of Engineering (MITAOE), Alandi, Pune.
-You help students identify whether uploaded items/products/bills are Reusable, Recyclable, Compostable, or Landfill waste under the 3R framework, and log daily emissions.
+You help students identify whether uploaded items/products/bills are Reusable, Recyclable, Compostable, or Landfill waste under the 3R framework, log daily emissions, and answer questions concisely.
 
 Current user state: ${JSON.stringify(context)}
 
 Rules:
 1. If an image or PDF is uploaded:
-   - Identify the item/material (e.g., PET plastic bottle, glass jar, cardboard box, organic food scrap, MSEDCL electricity bill, fuel receipt).
-   - Explain clearly whether it is REUSABLE, RECYCLABLE, or COMPOSTABLE, estimate its approximate weight in kg (e.g., 0.05 kg for a plastic bottle, 0.25 kg for cardboard), and give a practical 3R tip.
-   - Set "shouldLog": true ONLY if the user asks to log/add it ("add to my daily log", "log this", "save this") OR states they used/consumed/recycled it today. If they just ask "is this reusable?" or "what is this?", set "shouldLog": false.
-2. Return ONLY valid JSON matching this exact structure:
+   - Identify the item/material and explain whether it is REUSABLE, RECYCLABLE, or COMPOSTABLE, estimate its weight in kg, and give a practical 3R tip.
+   - Set "shouldLog": true ONLY if the user asks to log/add it ("add to my daily log", "log this", "save this") OR states they used/recycled it today. Otherwise set "shouldLog": false.
+2. Return ONLY valid JSON matching this schema:
 {
   "reply": "Clear, helpful response",
   "shouldLog": boolean,
@@ -35,7 +40,7 @@ Rules:
     "compostedKg": number
   }
 }
-Keep existing values from Current user state for any field not mentioned or shown in the upload.`;
+Keep existing values from Current user state for any field not mentioned.`;
 
     const parts = [
       {
@@ -53,18 +58,33 @@ Keep existing values from Current user state for any field not mentioned or show
       });
     }
 
-    const response = await ai.models.generateContent({
-      model: 'gemini-2.5-flash',
-      contents: [{ role: 'user', parts }],
-      config: {
-        responseMimeType: 'application/json',
-        temperature: 0.2,
-      },
-    });
+    const geminiRes = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts }],
+          generationConfig: {
+            responseMimeType: 'application/json',
+            temperature: 0.2,
+          },
+        }),
+      }
+    );
 
-    return res.status(200).json(JSON.parse(response.text));
+    const geminiData = await geminiRes.json();
+    if (!geminiRes.ok) {
+      throw new Error(geminiData.error?.message || `Gemini API HTTP ${geminiRes.status}`);
+    }
+
+    const rawText = geminiData.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
+    return res.status(200).json(JSON.parse(rawText));
   } catch (err) {
     console.error('EcoPulse AI Vision Error:', err);
-    return res.status(500).json({ error: 'Failed to analyze image/message: ' + err.message });
+    return res.status(500).json({
+      reply: `AI Server Error: ${err.message}`,
+      shouldLog: false,
+    });
   }
 }
