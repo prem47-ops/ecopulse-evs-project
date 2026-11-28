@@ -672,7 +672,20 @@ export default function App() {
         }),
       });
 
-      const data = await res.json();
+      const rawTextResponse = await res.text();
+      if (!rawTextResponse || !rawTextResponse.trim()) {
+        throw new Error(`Empty response from /api/eco-coach (HTTP ${res.status})`);
+      }
+
+      let data;
+      try {
+        data = JSON.parse(rawTextResponse);
+      } catch {
+        throw new Error(
+          `Invalid JSON from /api/eco-coach (HTTP ${res.status}): ${rawTextResponse.slice(0, 140)}`
+        );
+      }
+
       let assistantReply =
         data.reply || data.error || 'Sorry, I could not respond right now.';
 
