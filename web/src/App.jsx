@@ -582,24 +582,41 @@ export default function App() {
   function handleChatFileSelect(e) {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (file.size > 5 * 1024 * 1024) {
-      alert('Please select an image or PDF smaller than 5 MB.');
-      return;
-    }
 
-    const reader = new FileReader();
-    reader.onload = () => {
-      const result = reader.result || '';
-      const base64Data = String(result).split(',')[1];
-      setChatFile({
-        file,
-        previewUrl: file.type.startsWith('image/') ? result : null,
-        base64Data,
-        mimeType: file.type || 'image/jpeg',
-        name: file.name,
-      });
-    };
-    reader.readAsDataURL(file);
+    if (file.type.startsWith('image/')) {
+      const img = new Image();
+      const url = URL.createObjectURL(file);
+      img.onload = () => {
+        const scale = Math.min(1, 1024 / img.width);
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+        const compressedDataUrl = canvas.toDataURL('image/jpeg', 0.75);
+        URL.revokeObjectURL(url);
+        setChatFile({
+          file,
+          previewUrl: compressedDataUrl,
+          base64Data: compressedDataUrl.split(',')[1],
+          mimeType: 'image/jpeg',
+          name: file.name,
+        });
+      };
+      img.src = url;
+    } else {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const result = String(reader.result || '');
+        setChatFile({
+          file,
+          previewUrl: null,
+          base64Data: result.split(',')[1],
+          mimeType: file.type || 'application/pdf',
+          name: file.name,
+        });
+      };
+      reader.readAsDataURL(file);
+    }
     e.target.value = '';
   }
 
@@ -947,8 +964,8 @@ export default function App() {
                   key={nav.id}
                   onClick={() => setActiveTab(nav.id)}
                   className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold transition ${active
-                      ? 'bg-[#10b981] text-[#002113] font-bold shadow-md'
-                      : 'text-[#bbcabf] hover:bg-[#1b2b3f] hover:text-white'
+                    ? 'bg-[#10b981] text-[#002113] font-bold shadow-md'
+                    : 'text-[#bbcabf] hover:bg-[#1b2b3f] hover:text-white'
                     }`}
                 >
                   <Icon className="w-4 h-4" />
@@ -970,8 +987,8 @@ export default function App() {
                 <div
                   key={b.name}
                   className={`text-[11px] px-2 py-1 rounded border ${b.unlocked
-                      ? 'bg-[#4edea3]/10 border-[#4edea3]/30 text-[#4edea3]'
-                      : 'bg-[#0b1c30] border-[#1b2b3f] text-[#86948a]'
+                    ? 'bg-[#4edea3]/10 border-[#4edea3]/30 text-[#4edea3]'
+                    : 'bg-[#0b1c30] border-[#1b2b3f] text-[#86948a]'
                     }`}
                 >
                   {b.unlocked ? '✓ ' : '○ '}
@@ -990,8 +1007,8 @@ export default function App() {
                 key={t.id}
                 onClick={() => setActiveTab(t.id)}
                 className={`px-3.5 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap ${activeTab === t.id
-                    ? 'bg-[#4edea3] text-[#003824]'
-                    : 'bg-[#102034] text-[#bbcabf]'
+                  ? 'bg-[#4edea3] text-[#003824]'
+                  : 'bg-[#102034] text-[#bbcabf]'
                   }`}
               >
                 {t.label}
@@ -1395,8 +1412,8 @@ export default function App() {
                         )}
                         <div
                           className={`max-w-[82%] px-3 py-2 rounded-xl text-xs leading-relaxed whitespace-pre-line ${m.role === 'user'
-                              ? 'bg-[#4edea3] text-[#003824] font-medium'
-                              : 'bg-[#102034] border border-[#26364a] text-[#d3e4fe]'
+                            ? 'bg-[#4edea3] text-[#003824] font-medium'
+                            : 'bg-[#102034] border border-[#26364a] text-[#d3e4fe]'
                             }`}
                         >
                           {m.text}
@@ -1953,8 +1970,8 @@ export default function App() {
                                   }))
                                 }
                                 className={`px-2 py-1 rounded text-[11px] font-bold ${chosenKg === kg
-                                    ? 'bg-[#4edea3] text-[#003824]'
-                                    : 'bg-[#1b2b3f] text-[#bbcabf]'
+                                  ? 'bg-[#4edea3] text-[#003824]'
+                                  : 'bg-[#1b2b3f] text-[#bbcabf]'
                                   }`}
                               >
                                 {kg}kg
@@ -2219,10 +2236,10 @@ export default function App() {
                           </div>
                           <span
                             className={`text-[10px] font-bold uppercase px-2.5 py-0.5 rounded-full ${tk.status === 'resolved'
-                                ? 'bg-[#4edea3]/20 text-[#4edea3]'
-                                : tk.status === 'in_progress'
-                                  ? 'bg-[#ffb95f]/20 text-[#ffb95f]'
-                                  : 'bg-[#ff6b6b]/20 text-[#ffb4ab]'
+                              ? 'bg-[#4edea3]/20 text-[#4edea3]'
+                              : tk.status === 'in_progress'
+                                ? 'bg-[#ffb95f]/20 text-[#ffb95f]'
+                                : 'bg-[#ff6b6b]/20 text-[#ffb4ab]'
                               }`}
                           >
                             {tk.status.replace('_', ' ')}
@@ -2429,8 +2446,8 @@ export default function App() {
                           <td className="py-2.5 pr-4">
                             <span
                               className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${u.role === 'admin'
-                                  ? 'bg-[#ffb95f]/20 text-[#ffb95f]'
-                                  : 'bg-[#4edea3]/15 text-[#4edea3]'
+                                ? 'bg-[#ffb95f]/20 text-[#ffb95f]'
+                                : 'bg-[#4edea3]/15 text-[#4edea3]'
                                 }`}
                             >
                               {u.role}
