@@ -31,6 +31,8 @@ import {
   Utensils,
   Trash2,
   Download,
+  UserPlus,
+  FileSpreadsheet,
 } from 'lucide-react';
 import { supabase } from './supabaseClient';
 import { calculateDailyFootprint, getRecommendations } from './carbonEngine';
@@ -79,17 +81,27 @@ const OFFSET_PROJECTS = [
 ];
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState('dashboard');
+  const [activeTab, setActiveTab] = useState('dashboard'); // 'dashboard' | 'offsets' | 'squads' | 'admin'
   const [session, setSession] = useState(null);
   const [userEmail, setUserEmail] = useState('');
   const [squadName, setSquadName] = useState('MITAOE SE-A');
 
+  // Hierarchical Role State (Admin -> Users)
+  const [userRole, setUserRole] = useState('user'); // 'admin' | 'user'
+  const [allUsers, setAllUsers] = useState([]);
+  const [newUserEmail, setNewUserEmail] = useState('');
+  const [newUserRole, setNewUserRole] = useState('user');
+  const [newUserSquad, setNewUserSquad] = useState('MITAOE SE-A');
+  const [adminMsg, setAdminMsg] = useState('');
+
+  // Activity Inputs
   const [transportMode, setTransportMode] = useState('walk_cycle');
   const [distanceKm, setDistanceKm] = useState(0);
   const [electricityKwh, setElectricityKwh] = useState(0);
   const [dietType, setDietType] = useState('vegetarian');
   const [wasteKg, setWasteKg] = useState(0);
 
+  // Cloud Logs & UI State
   const [logs, setLogs] = useState([]);
   const [loadingLogs, setLoadingLogs] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -102,6 +114,7 @@ export default function App() {
   });
   const [pledgedKg, setPledgedKg] = useState(0);
 
+  // Conversational AI Chat State
   const [chatMessages, setChatMessages] = useState([
     {
       role: 'assistant',
@@ -142,7 +155,11 @@ export default function App() {
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
       setSession(session);
-      if (session?.user?.email) setUserEmail(session.user.email);
+      const email = session?.user?.email || '';
+      if (email) {
+        setUserEmail(email);
+        checkUserRole(email);
+      }
       fetchRealLogs();
     });
 
@@ -150,12 +167,41 @@ export default function App() {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((_event, currentSession) => {
       setSession(currentSession);
-      setUserEmail(currentSession?.user?.email || '');
+      const email = currentSession?.user?.email || '';
+      setUserEmail(email);
+      checkUserRole(email);
       fetchRealLogs();
     });
 
     return () => subscription.unsubscribe();
   }, []);
+
+  async function checkUserRole(email) {
+    const cleanEmail = (email || '').trim().toLowerCase();
+    if (!cleanEmail) {
+      setUserRole('user');
+      setAllUsers([]);
+      return;
+    }
+
+    const { data } = await supabase
+      .from('user_roles')
+      .select('role, assigned_squad')
+      .eq('email', cleanEmail)
+      .single();
+
+    const resolvedRole = data?.role || 'user';
+    setUserRole(resolvedRole);
+    if (data?.assigned_squad) setSquadName(data.assigned_squad);
+
+    if (resolvedRole === 'admin') {
+      const { data: usersList } = await supabase
+        .from('user_roles')
+        .select('*')
+        .order('created_at', { ascending: false });
+      if (usersList) setAllUsers(usersList);
+    }
+  }
 
   async function fetchRealLogs() {
     setLoadingLogs(true);
@@ -163,20 +209,28 @@ export default function App() {
       .from('activity_logs')
       .select('*')
       .order('created_at', { ascending: false })
-      .limit(25);
+      .limit(50);
     if (!error && data) setLogs(data);
     setLoadingLogs(false);
   }
 
   async function handleSaveRealLog(e) {
     e.preventDefault();
-    const activeEmail = session?.user?.email || userEmail.trim();
+    const activeEmail = (session?.user?.email || userEmail).trim().toLowerCase();
     if (!activeEmail) {
       setStatusMsg('Sign in with Google or enter your email first.');
       return;
     }
     setSaving(true);
     setStatusMsg('');
+
+    // Auto-register user in user_roles if not present
+    await supabase
+      .from('user_roles')
+      .upsert(
+        { email: activeEmail, assigned_squad: squadName },
+        { onConflict: 'email', ignoreDuplicates: true }
+      );
 
     const { error } = await supabase.from('activity_logs').insert([
       {
@@ -196,8 +250,87 @@ export default function App() {
       setStatusMsg('Error: ' + error.message);
     } else {
       setStatusMsg('Synced to Supabase Telemetry!');
+      checkUserRole(activeEmail);
       fetchRealLogs();
     }
+  }
+
+  async function handleAddOrUpdateUser(e) {
+    e.preventDefault();
+    const target = newUserEmail.trim().toLowerCase();
+    if (!target) return;
+    setAdminMsg('');
+
+    const { error } = await supabase.from('user_roles').upsert({
+      email: target,
+      role: newUserRole,
+      assigned_squad: newUserSquad,
+    });
+
+    if (error) {
+      setAdminMsg('Error: ' + error.message);
+    } else {
+      setAdminMsg(`Saved ${target} as ${newUserRole.toUpperCase()} (${newUserSquad}).`);
+      setNewUserEmail('');
+      checkUserRole(session?.user?.email || userEmail);
+    }
+  }
+
+  async function handleToggleUserRole(targetEmail, currentRole, currentSquad) {
+    const nextRole = currentRole === 'admin' ? 'user' : 'admin';
+    await supabase.from('user_roles').upsert({
+      email: targetEmail,
+      role: nextRole,
+      assigned_squad: currentSquad || 'MITAOE SE-A',
+    });
+    checkUserRole(session?.user?.email || userEmail);
+  }
+
+  async function handleDeleteLog(logId) {
+    const { error } = await supabase.from('activity_logs').delete().eq('id', logId);
+    if (!error) {
+      setAdminMsg('Audit log entry removed.');
+      fetchRealLogs();
+    } else {
+      setAdminMsg('Delete failed: ' + error.message);
+    }
+  }
+
+  function handleExportCsv() {
+    const headers = [
+      'ID',
+      'Date',
+      'User Email',
+      'Squad',
+      'Transport',
+      'Distance (km)',
+      'Electricity (kWh)',
+      'Diet',
+      'Waste (kg)',
+      'Total CO2e (kg)',
+    ];
+    const rows = logs.map((r) => [
+      r.id,
+      r.log_date,
+      r.user_email,
+      r.squad_name || 'MITAOE SE-A',
+      r.transport_mode,
+      r.distance_km,
+      r.electricity_kwh,
+      r.diet_type,
+      r.waste_kg,
+      r.total_co2_kg,
+    ]);
+    const csvContent =
+      'data:text/csv;charset=utf-8,' +
+      [headers.join(','), ...rows.map((e) => e.join(','))].join('\n');
+    const encodedUri = encodeURI(csvContent);
+    const link = document.createElement('a');
+    link.setAttribute('href', encodedUri);
+    link.setAttribute('download', 'EcoPulse_MITAOE_Admin_Audit.csv');
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
   }
 
   async function handleSendChat(e, quickPrompt = null) {
@@ -247,7 +380,7 @@ export default function App() {
         setWasteKg(log.wasteKg);
 
         const freshStats = calculateDailyFootprint(log);
-        const activeEmail = session?.user?.email || userEmail.trim();
+        const activeEmail = (session?.user?.email || userEmail).trim().toLowerCase();
 
         if (activeEmail) {
           const { error } = await supabase.from('activity_logs').insert([
@@ -296,6 +429,8 @@ export default function App() {
     await supabase.auth.signOut();
     setSession(null);
     setUserEmail('');
+    setUserRole('user');
+    if (activeTab === 'admin') setActiveTab('dashboard');
   }
 
   function handleDownloadCertificate() {
@@ -306,6 +441,7 @@ export default function App() {
       '   MIT Academy of Engineering (MITAOE), Alandi, Pune',
       '====================================================',
       `Issued To   : ${name}`,
+      `Role        : ${userRole.toUpperCase()}`,
       `Squad       : ${squadName}`,
       `Daily Output: ${stats.totalDaily.toFixed(2)} kg CO2e/day`,
       `Trees Offset: ${stats.treesNeeded} mature trees/year`,
@@ -322,6 +458,13 @@ export default function App() {
     a.click();
     URL.revokeObjectURL(url);
   }
+
+  // Filter logs for standard Users vs. full visibility for Admins
+  const activeEmailLower = (session?.user?.email || userEmail).trim().toLowerCase();
+  const visibleUserLogs =
+    userRole === 'admin'
+      ? logs
+      : logs.filter((r) => (r.user_email || '').toLowerCase() === activeEmailLower);
 
   const squadMap = logs.reduce((acc, row) => {
     const key = row.squad_name || 'MITAOE SE-A';
@@ -353,7 +496,7 @@ export default function App() {
     ],
   };
 
-  const recentChronological = [...logs].slice(0, 10).reverse();
+  const recentChronological = [...visibleUserLogs].slice(0, 10).reverse();
   const lineData = {
     labels: recentChronological.map((r) => r.log_date),
     datasets: [
@@ -375,11 +518,21 @@ export default function App() {
     ],
   };
 
+  const navItems = [
+    { id: 'dashboard', label: 'Dashboard & AI Coach', icon: LayoutGrid },
+    { id: 'offsets', label: 'Climate Offsets Hub', icon: Leaf },
+    { id: 'squads', label: 'MITAOE Squads', icon: Users },
+    ...(userRole === 'admin'
+      ? [{ id: 'admin', label: 'Admin Governance', icon: ShieldCheck }]
+      : []),
+  ];
+
   return (
     <div
       className="min-h-screen bg-[#031427] text-[#d3e4fe] flex flex-col"
       style={{ fontFamily: "'Plus Jakarta Sans', sans-serif" }}
     >
+      {/* Top Telemetry Bar */}
       <header className="fixed top-0 left-0 right-0 h-16 bg-[#0b1c30]/90 backdrop-blur-xl border-b border-[#26364a] z-50 px-4 md:px-6 flex items-center justify-between">
         <div className="flex items-center gap-3">
           <div className="w-9 h-9 rounded-xl bg-[#10b981]/20 border border-[#4edea3]/40 flex items-center justify-center text-[#4edea3]">
@@ -393,7 +546,7 @@ export default function App() {
               EcoPulse
             </span>
             <span className="hidden sm:inline-block ml-2.5 text-[10px] uppercase tracking-widest px-2 py-0.5 rounded-full bg-[#10b981]/15 text-[#4edea3] border border-[#4edea3]/30">
-              MITAOE • SDG 13
+              {userRole === 'admin' ? 'ADMIN • CAMPUS GOVERNANCE' : 'USER • MITAOE SDG 13'}
             </span>
           </div>
         </div>
@@ -416,7 +569,7 @@ export default function App() {
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1b2b3f] hover:bg-[#26364a] text-xs font-semibold text-[#d3e4fe] transition"
             >
               <LogOut className="w-3.5 h-3.5 text-[#ffb4ab]" />
-              {session.user.email.split('@')[0]}
+              {session.user.email.split('@')[0]} ({userRole})
             </button>
           ) : (
             <button
@@ -431,27 +584,23 @@ export default function App() {
       </header>
 
       <div className="flex pt-16 flex-1">
+        {/* Left Sidebar */}
         <aside className="hidden lg:flex fixed left-0 top-16 bottom-0 w-60 bg-[#0b1c30]/80 border-r border-[#26364a] flex-col justify-between p-4">
           <div className="space-y-1.5">
             <p className="px-3 text-[10px] uppercase tracking-widest text-[#86948a] mb-2">
               Telemetry Hub
             </p>
-            {[
-              { id: 'dashboard', label: 'Dashboard & AI Coach', icon: LayoutGrid },
-              { id: 'offsets', label: 'Climate Offsets Hub', icon: Leaf },
-              { id: 'squads', label: 'MITAOE Squads', icon: Users },
-            ].map((nav) => {
+            {navItems.map((nav) => {
               const Icon = nav.icon;
               const active = activeTab === nav.id;
               return (
                 <button
                   key={nav.id}
                   onClick={() => setActiveTab(nav.id)}
-                  className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold transition ${
-                    active
+                  className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold transition ${active
                       ? 'bg-[#10b981] text-[#002113] font-bold shadow-md'
                       : 'text-[#bbcabf] hover:bg-[#1b2b3f] hover:text-white'
-                  }`}
+                    }`}
                 >
                   <Icon className="w-4 h-4" />
                   {nav.label}
@@ -462,36 +611,35 @@ export default function App() {
 
           <div className="p-3.5 rounded-xl bg-[#102034] border border-[#26364a]">
             <div className="flex items-center justify-between text-[10px] uppercase tracking-wider mb-1">
-              <span className="text-[#86948a]">Cloud Link</span>
-              <span className="text-[#4edea3] font-bold">Supabase Active</span>
+              <span className="text-[#86948a]">Access Tier</span>
+              <span className="text-[#4edea3] font-bold uppercase">{userRole}</span>
             </div>
             <p className="text-[11px] text-[#bbcabf]">
-              CEA India Grid Factor (0.82 kg/kWh) &amp; Gemini 3.5 AI synced.
+              {userRole === 'admin'
+                ? 'Full campus telemetry, role promotion & audit deletion unlocked.'
+                : 'Personal telemetry logging, AI Coach & squad ranking active.'}
             </p>
           </div>
         </aside>
 
         <main className="flex-1 lg:pl-60 p-4 md:p-6 space-y-6 max-w-7xl mx-auto w-full">
+          {/* Mobile Tab Bar */}
           <div className="flex lg:hidden gap-2 overflow-x-auto pb-1">
-            {[
-              { id: 'dashboard', label: 'Dashboard & AI' },
-              { id: 'offsets', label: 'Offsets Hub' },
-              { id: 'squads', label: 'MITAOE Squads' },
-            ].map((t) => (
+            {navItems.map((t) => (
               <button
                 key={t.id}
                 onClick={() => setActiveTab(t.id)}
-                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap ${
-                  activeTab === t.id
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap ${activeTab === t.id
                     ? 'bg-[#4edea3] text-[#003824]'
                     : 'bg-[#102034] text-[#bbcabf]'
-                }`}
+                  }`}
               >
                 {t.label}
               </button>
             ))}
           </div>
 
+          {/* Top 4 KPI Cards */}
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
             <div className="rounded-xl bg-[#102034] border border-[#26364a] p-4 flex flex-col justify-between">
               <div className="flex justify-between items-start">
@@ -577,16 +725,16 @@ export default function App() {
               <div className="flex justify-between items-start">
                 <div>
                   <span className="text-[10px] uppercase tracking-wider text-[#86948a]">
-                    Campus Audit Logs
+                    {userRole === 'admin' ? 'Campus-Wide Logs' : 'Your Audit Logs'}
                   </span>
                   <p
                     className="text-3xl font-bold text-[#ffb95f] mt-1"
                     style={{ fontFamily: "'Space Grotesk', sans-serif" }}
                   >
-                    {logs.length}
+                    {visibleUserLogs.length}
                   </p>
                   <span className="text-xs text-[#bbcabf]">
-                    {totalLoggedCo2.toFixed(1)} kg cumulative logged
+                    {totalLoggedCo2.toFixed(1)} kg campus cumulative
                   </span>
                 </div>
                 <div className="w-9 h-9 rounded-lg bg-[#ffb95f]/10 text-[#ffb95f] flex items-center justify-center">
@@ -595,11 +743,12 @@ export default function App() {
               </div>
               <div className="mt-3 pt-2 border-t border-[#1b2b3f] flex justify-between text-[11px]">
                 <span className="text-[#ffb95f] font-semibold">{squadName}</span>
-                <span className="text-[#bbcabf]">Live Supabase Sync</span>
+                <span className="text-[#bbcabf] uppercase">{userRole}</span>
               </div>
             </div>
           </div>
 
+          {/* VIEW 1: DASHBOARD & AI COACH */}
           {activeTab === 'dashboard' && (
             <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
               <div className="xl:col-span-5 space-y-6">
@@ -625,7 +774,10 @@ export default function App() {
                         type="email"
                         placeholder="you@gmail.com"
                         value={session?.user?.email || userEmail}
-                        onChange={(e) => setUserEmail(e.target.value)}
+                        onChange={(e) => {
+                          setUserEmail(e.target.value);
+                          checkUserRole(e.target.value);
+                        }}
                         disabled={Boolean(session)}
                         required
                         className="w-full bg-[#0b1c30] border border-[#26364a] rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-[#4edea3]"
@@ -744,6 +896,7 @@ export default function App() {
                   )}
                 </form>
 
+                {/* Conversational Gemini AI Auto-Logger */}
                 <div className="rounded-xl bg-[#102034] border border-[#26364a] overflow-hidden flex flex-col">
                   <div className="bg-[#0b1c30] px-4 py-3 border-b border-[#26364a] flex items-center justify-between">
                     <div className="flex items-center gap-2">
@@ -761,9 +914,8 @@ export default function App() {
                     {chatMessages.map((m, idx) => (
                       <div
                         key={idx}
-                        className={`flex items-start gap-2 ${
-                          m.role === 'user' ? 'justify-end' : 'justify-start'
-                        }`}
+                        className={`flex items-start gap-2 ${m.role === 'user' ? 'justify-end' : 'justify-start'
+                          }`}
                       >
                         {m.role === 'assistant' && (
                           <div className="w-6 h-6 rounded-full bg-[#4edea3]/15 text-[#4edea3] flex items-center justify-center shrink-0">
@@ -771,11 +923,10 @@ export default function App() {
                           </div>
                         )}
                         <div
-                          className={`max-w-[82%] px-3 py-2 rounded-xl text-xs leading-relaxed whitespace-pre-line ${
-                            m.role === 'user'
+                          className={`max-w-[82%] px-3 py-2 rounded-xl text-xs leading-relaxed whitespace-pre-line ${m.role === 'user'
                               ? 'bg-[#4edea3] text-[#003824] font-medium'
                               : 'bg-[#102034] border border-[#26364a] text-[#d3e4fe]'
-                          }`}
+                            }`}
                         >
                           {m.text}
                         </div>
@@ -857,14 +1008,16 @@ export default function App() {
 
                   <div className="rounded-xl bg-[#102034] border border-[#26364a] p-5">
                     <h3 className="text-xs font-bold uppercase tracking-wider text-[#bbcabf] mb-3">
-                      Cloud Telemetry Trend
+                      {userRole === 'admin'
+                        ? 'Campus-Wide Telemetry Trend'
+                        : 'Your Personal Telemetry Trend'}
                     </h3>
                     <div className="h-52 flex items-center justify-center">
                       {loadingLogs ? (
                         <p className="text-xs text-[#86948a]">Loading...</p>
-                      ) : logs.length === 0 ? (
+                      ) : visibleUserLogs.length === 0 ? (
                         <p className="text-xs text-[#86948a] text-center">
-                          No logs yet. Save an entry or chat with AI to plot.
+                          No logs yet for this account. Save an entry or chat with AI to plot.
                         </p>
                       ) : (
                         <Line
@@ -932,6 +1085,7 @@ export default function App() {
             </div>
           )}
 
+          {/* VIEW 2: CLIMATE OFFSETS HUB */}
           {activeTab === 'offsets' && (
             <div className="space-y-6">
               <div className="rounded-xl bg-[#0b1c30] border border-[#26364a] p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
@@ -1012,11 +1166,10 @@ export default function App() {
                                     [proj.id]: kg,
                                   }))
                                 }
-                                className={`px-2 py-1 rounded text-[11px] font-bold ${
-                                  chosenKg === kg
+                                className={`px-2 py-1 rounded text-[11px] font-bold ${chosenKg === kg
                                     ? 'bg-[#4edea3] text-[#003824]'
                                     : 'bg-[#1b2b3f] text-[#bbcabf]'
-                                }`}
+                                  }`}
                               >
                                 {kg}kg
                               </button>
@@ -1046,6 +1199,7 @@ export default function App() {
             </div>
           )}
 
+          {/* VIEW 3: MITAOE SQUAD LEADERBOARD */}
           {activeTab === 'squads' && (
             <div className="rounded-xl bg-[#102034] border border-[#26364a] p-6 space-y-4">
               <div>
@@ -1100,6 +1254,190 @@ export default function App() {
                   </table>
                 </div>
               )}
+            </div>
+          )}
+
+          {/* VIEW 4: ADMIN GOVERNANCE (Admin -> Users Hierarchy) */}
+          {activeTab === 'admin' && userRole === 'admin' && (
+            <div className="space-y-6">
+              <div className="rounded-xl bg-[#0b1c30] border border-[#26364a] p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                <div>
+                  <span className="text-[10px] uppercase tracking-widest text-[#ffb95f] font-bold">
+                    Hierarchical Access Control • Admin → Users
+                  </span>
+                  <h2 className="text-2xl font-bold text-white mt-1">
+                    MITAOE Carbon Governance &amp; User Directory
+                  </h2>
+                  <p className="text-xs text-[#bbcabf] mt-1">
+                    Manage student/admin permissions, audit campus-wide activity logs, and export official EVS audit datasets.
+                  </p>
+                </div>
+                <button
+                  onClick={handleExportCsv}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#9ddf2e] text-[#213600] text-xs font-bold hover:opacity-90 transition self-start"
+                >
+                  <FileSpreadsheet className="w-4 h-4" />
+                  Export Campus CSV Report
+                </button>
+              </div>
+
+              {adminMsg && (
+                <div className="p-3 rounded-lg bg-[#4edea3]/10 border border-[#4edea3]/40 text-xs text-[#4edea3]">
+                  {adminMsg}
+                </div>
+              )}
+
+              {/* Assign / Promote User Form */}
+              <form
+                onSubmit={handleAddOrUpdateUser}
+                className="rounded-xl bg-[#102034] border border-[#26364a] p-5 space-y-4"
+              >
+                <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                  <UserPlus className="w-4 h-4 text-[#4edea3]" />
+                  Assign Role &amp; Squad to User
+                </h3>
+                <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+                  <input
+                    type="email"
+                    required
+                    placeholder="student@mitaoe.ac.in"
+                    value={newUserEmail}
+                    onChange={(e) => setNewUserEmail(e.target.value)}
+                    className="bg-[#0b1c30] border border-[#26364a] rounded-lg px-3 py-2 text-xs text-white"
+                  />
+                  <select
+                    value={newUserRole}
+                    onChange={(e) => setNewUserRole(e.target.value)}
+                    className="bg-[#0b1c30] border border-[#26364a] rounded-lg px-3 py-2 text-xs text-white"
+                  >
+                    <option value="user">User (Student)</option>
+                    <option value="admin">Admin (Faculty / Coordinator)</option>
+                  </select>
+                  <select
+                    value={newUserSquad}
+                    onChange={(e) => setNewUserSquad(e.target.value)}
+                    className="bg-[#0b1c30] border border-[#26364a] rounded-lg px-3 py-2 text-xs text-white"
+                  >
+                    <option value="MITAOE SE-A">MITAOE SE-A</option>
+                    <option value="Alandi Commuters">Alandi Commuters</option>
+                    <option value="Hostel Green Squad">Hostel Green Squad</option>
+                    <option value="MITAOE Admin">MITAOE Admin</option>
+                  </select>
+                  <button
+                    type="submit"
+                    className="py-2 px-4 rounded-lg bg-[#4edea3] text-[#003824] font-bold text-xs hover:bg-[#6ffbbe]"
+                  >
+                    Save Role Assignment
+                  </button>
+                </div>
+              </form>
+
+              {/* Hierarchical User Role Table */}
+              <div className="rounded-xl bg-[#102034] border border-[#26364a] p-5 space-y-3">
+                <h3 className="text-sm font-bold text-white">
+                  Registered Hierarchy ({allUsers.length} Accounts)
+                </h3>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="border-b border-[#26364a] text-[#86948a] uppercase">
+                      <tr>
+                        <th className="py-2 pr-4">Email</th>
+                        <th className="py-2 pr-4">Role Tier</th>
+                        <th className="py-2 pr-4">Assigned Squad</th>
+                        <th className="py-2 text-right">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#1b2b3f]">
+                      {allUsers.map((u) => (
+                        <tr key={u.email}>
+                          <td className="py-2.5 pr-4 text-white font-medium">
+                            {u.email}
+                          </td>
+                          <td className="py-2.5 pr-4">
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${u.role === 'admin'
+                                  ? 'bg-[#ffb95f]/20 text-[#ffb95f]'
+                                  : 'bg-[#4edea3]/15 text-[#4edea3]'
+                                }`}
+                            >
+                              {u.role}
+                            </span>
+                          </td>
+                          <td className="py-2.5 pr-4 text-[#bbcabf]">
+                            {u.assigned_squad}
+                          </td>
+                          <td className="py-2.5 text-right">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleToggleUserRole(
+                                  u.email,
+                                  u.role,
+                                  u.assigned_squad
+                                )
+                              }
+                              className="px-2.5 py-1 rounded bg-[#1b2b3f] hover:bg-[#26364a] text-[#d3e4fe] text-[11px]"
+                            >
+                              Switch to {u.role === 'admin' ? 'User' : 'Admin'}
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              {/* Campus-Wide Activity Audit Table */}
+              <div className="rounded-xl bg-[#102034] border border-[#26364a] p-5 space-y-3">
+                <h3 className="text-sm font-bold text-white">
+                  Campus-Wide Telemetry Audit Log ({logs.length} Entries)
+                </h3>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="border-b border-[#26364a] text-[#86948a] uppercase">
+                      <tr>
+                        <th className="py-2 pr-3">Date</th>
+                        <th className="py-2 pr-3">User</th>
+                        <th className="py-2 pr-3">Squad</th>
+                        <th className="py-2 pr-3">Mode</th>
+                        <th className="py-2 pr-3">CO₂e (kg)</th>
+                        <th className="py-2 text-right">Audit</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#1b2b3f]">
+                      {logs.map((row) => (
+                        <tr key={row.id}>
+                          <td className="py-2.5 pr-3 text-[#bbcabf]">
+                            {row.log_date}
+                          </td>
+                          <td className="py-2.5 pr-3 text-white">
+                            {row.user_email}
+                          </td>
+                          <td className="py-2.5 pr-3 text-[#bbcabf]">
+                            {row.squad_name || 'MITAOE SE-A'}
+                          </td>
+                          <td className="py-2.5 pr-3 text-[#bbcabf]">
+                            {row.transport_mode} ({row.distance_km} km)
+                          </td>
+                          <td className="py-2.5 pr-3 font-bold text-[#4edea3]">
+                            {Number(row.total_co2_kg).toFixed(2)}
+                          </td>
+                          <td className="py-2.5 text-right">
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteLog(row.id)}
+                              className="px-2 py-1 rounded bg-[#93000a]/40 hover:bg-[#93000a] text-[#ffb4ab] text-[11px]"
+                            >
+                              Delete
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
             </div>
           )}
         </main>
